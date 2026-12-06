@@ -247,12 +247,127 @@ function searchIndexLike(db, query, { limit = 20, entityType = "" }) {
 }
 
 /**
+ * Query the FTS5 index with optional entityType/kind/project filters.
+ * Supports both BM25 full-text queries and filter-only lookups (e.g. kind='correction').
+ */
+export function querySearchIndex(db, { query = "", entityType = "", kind = "", project = "", limit = 20 } = {}) {
+  const startedAt = Date.now();
+  const maxLimit = Math.max(1, Math.min(200, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 20));
+  const cleanQuery = String(query || "").trim();
+  const cleanType = String(entityType || "").trim();
+  const cleanKind = String(kind || "").trim();
+  const cleanProject = String(project || "").trim();
+
+  const mapRow = (row) => ({
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    title: detokenizeChinese(row.title),
+    content: detokenizeChinese(row.content),
+    kind: row.kind,
+    project: row.project,
+    tags: detokenizeChinese(row.tags),
+    ts: row.ts,
+    score: typeof row.rank === "number" ? Math.abs(row.rank) : 1
+  });
+
+  if (!cleanQuery) {
+    const clauses = [];
+    const params = [];
+    if (cleanType) {
+      clauses.push("entity_type = ?");
+      params.push(cleanType);
+    }
+    if (cleanKind) {
+      clauses.push("kind = ?");
+      params.push(cleanKind);
+    }
+    if (cleanProject) {
+      clauses.push("project = ?");
+      params.push(cleanProject);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const sql = `SELECT rowid, entity_type, entity_id, title, content, kind, project, tags, ts
+      FROM search_index ${where} ORDER BY ts DESC LIMIT ?`;
+    params.push(maxLimit);
+    const rows = db.prepare(sql).all(...params);
+    return {
+      query: "",
+      results: rows.map(mapRow),
+      count: rows.length,
+      elapsedMs: Date.now() - startedAt
+    };
+  }
+
+  const tokenizedQuery = tokenizeChinese(cleanQuery);
+  const terms = tokenizedQuery.split(/\s+/).filter(Boolean).map((t) => t.replace(/"/g, ""));
+  const matchExpr = terms.filter(Boolean).map((t) => `"${t}"`).join(" OR ");
+  if (!matchExpr) {
+    return { query: cleanQuery, results: [], count: 0, elapsedMs: Date.now() - startedAt };
+  }
+
+  const clauses = ["search_index MATCH ?"];
+  const params = [matchExpr];
+  if (cleanType) {
+    clauses.push("entity_type = ?");
+    params.push(cleanType);
+  }
+  if (cleanKind) {
+    clauses.push("kind = ?");
+    params.push(cleanKind);
+  }
+  if (cleanProject) {
+    clauses.push("project = ?");
+    params.push(cleanProject);
+  }
+
+  const sql = `SELECT rowid, entity_type, entity_id, title, content, kind, project, tags, ts, rank
+    FROM search_index WHERE ${clauses.join(" AND ")} ORDER BY rank LIMIT ?`;
+  params.push(maxLimit);
+
+  try {
+    const rows = db.prepare(sql).all(...params);
+    return {
+      query: cleanQuery,
+      results: rows.map(mapRow),
+      count: rows.length,
+      elapsedMs: Date.now() - startedAt
+    };
+  } catch {
+    const likePattern = `%${escapeLikePattern(tokenizedQuery)}%`;
+    const likeClauses = ["(content LIKE ? OR title LIKE ?)"];
+    const likeParams = [likePattern, likePattern];
+    if (cleanType) {
+      likeClauses.push("entity_type = ?");
+      likeParams.push(cleanType);
+    }
+    if (cleanKind) {
+      likeClauses.push("kind = ?");
+      likeParams.push(cleanKind);
+    }
+    if (cleanProject) {
+      likeClauses.push("project = ?");
+      likeParams.push(cleanProject);
+    }
+    const likeSql = `SELECT rowid, entity_type, entity_id, title, content, kind, project, tags, ts
+      FROM search_index WHERE ${likeClauses.join(" AND ")} ORDER BY ts DESC LIMIT ?`;
+    likeParams.push(maxLimit);
+    const rows = db.prepare(likeSql).all(...likeParams);
+    return {
+      query: cleanQuery,
+      results: rows.map(mapRow),
+      count: rows.length,
+      elapsedMs: Date.now() - startedAt
+    };
+  }
+}
+
+/**
  * Remove spaces added by tokenizeChinese for display.
  */
 function detokenizeChinese(text) {
   if (!text) return "";
-  // Remove spaces between CJK characters
-  return text.replace(/([\u4e00-\u9fff\u3400-\u4dbf])\s+([\u4e00-\u9fff\u3400-\u4dbf])/g, "$1$2");
+  // Remove spaces between consecutive CJK characters (lookahead handles runs like "中 文 测 试")
+  return String(text).replace(/([\u4e00-\u9fff\u3400-\u4dbf])\s+(?=[\u4e00-\u9fff\u3400-\u4dbf])/g, "$1");
 }
 
 /**

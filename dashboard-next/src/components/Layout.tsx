@@ -18,6 +18,7 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Network,
   Puzzle,
   Radio,
   Search,
@@ -79,6 +80,7 @@ const navGroups: NavGroup[] = [
       { to: '/tasks', icon: ListTodo, label: { zh: '任务', en: 'Tasks' } },
       { to: '/workflows', icon: Workflow, label: { zh: '工作流', en: 'Workflows' } },
       { to: '/memory', icon: Brain, label: { zh: '记忆', en: 'Memory' } },
+      { to: '/organon', icon: Network, label: { zh: '上下文引擎', en: 'Organon' } },
       { to: '/sessions', icon: Users, label: { zh: '会话', en: 'Sessions' } },
       { to: '/roles', icon: Shield, label: { zh: '团队与角色', en: 'Teams & Roles' } },
       { to: '/reviews', icon: GitPullRequest, label: { zh: '评审', en: 'Reviews' } }

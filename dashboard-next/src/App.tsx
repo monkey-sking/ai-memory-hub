@@ -30,6 +30,7 @@ const Roles = lazy(() => import('./pages/Roles'))
 const TasksCenter = lazy(() => import('./pages/TasksCenter'))
 const Observability = lazy(() => import('./pages/Observability'))
 const DataPort = lazy(() => import('./pages/DataPort'))
+const Organon = lazy(() => import('./pages/Organon'))
 
 function RouteFallback() {
   return (
@@ -69,6 +70,7 @@ function App() {
             <Route path="tasks-center" element={<TasksCenter />} />
             <Route path="observability" element={<Observability />} />
             <Route path="data-migration" element={<DataPort />} />
+            <Route path="organon" element={<Organon />} />
             <Route path="chat" element={<Chat />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Route>

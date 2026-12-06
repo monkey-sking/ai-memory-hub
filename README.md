@@ -139,6 +139,17 @@ Claude Code · Codex · Gemini CLI · Antigravity (`agy`) · opencode · MiMo Co
 
 ---
 
+## Optional companion: Organon (`orgn`)
+
+AMH works 100% standalone. If you also run [Organon](https://github.com/monkey-sking/organon) (zero-dependency sparse context router, Hebbian synapses, immune antibodies, and lazy MCP proxy), the two cooperate over local loopback protocols with a strict plane split:
+
+- **AMH = State & Coordination Plane** — durable memory ledger, auto-captured turns, Radio, tasks, workflows, dispatch, backups, and the fast `/api/fts` + `/api/record` endpoints.
+- **Organon = Read & Attention Plane** — L0→L1→L2 repo doc/rule/skill/MCP routing, role briefs (`orgn role`), and retro immune shields.
+
+When `orgn` is detected locally (opt out anytime via `AMH_ORGANON_ENABLED=0`), AMH automatically exposes the `/organon` Dashboard page (`/api/organon/*`) and attaches compact Organon role briefs to dispatched runner prompts.
+
+---
+
 ## Docs
 
 - Full documentation: [`docs/`](./docs)

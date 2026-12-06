@@ -31,6 +31,13 @@ import { aggregateSkillSources, defaultSkillRoots, scanSkillRoots } from "../sha
 import { withPreparedSkillSource } from "../shared-skill-sources.js";
 import { importSharedPack, importSharedSkill, listSharedSkillPackages } from "../shared-skills.js";
 import { writeFileAtomic } from "../atomic-write.js";
+import { createSearchDb, getIndexStats, querySearchIndex } from "../fts5-search.js";
+import {
+  getOrganonSnapshot,
+  getOrganonStatus,
+  launchOrganonUi,
+  runOrganonAction
+} from "../lib/organon-bridge.js";
 
 // app command cluster. index.js 内部符号（dashboard 实例 / 助手函数 / POLICY
 // 常量）经 deps 注入，本模块绝不 import src/index.js（保持依赖图无环）。
@@ -784,6 +791,67 @@ export function appCommand(argv, deps) {
           sort: url.searchParams.get("sort") || "relevance",
           limit: Number(url.searchParams.get("limit") || 50)
         }));
+      }
+      if (req.method === "GET" && url.pathname === "/api/fts") {
+        const db = createSearchDb(config.memoryDir);
+        try {
+          const query = url.searchParams.get("q") || url.searchParams.get("query") || "";
+          const entityType = url.searchParams.get("type") || url.searchParams.get("entityType") || "";
+          const kind = url.searchParams.get("kind") || "";
+          const project = url.searchParams.get("project") || "";
+          const limit = Number(url.searchParams.get("limit") || 20);
+          const result = querySearchIndex(db, { query, entityType, kind, project, limit });
+          const stats = getIndexStats(db);
+          return sendJson(res, {
+            ok: true,
+            entityType,
+            kind,
+            project,
+            ...result,
+            stats
+          });
+        } finally {
+          db.close();
+        }
+      }
+      if (req.method === "GET" && url.pathname === "/api/organon/status") {
+        return sendJson(res, await getOrganonStatus());
+      }
+      if (req.method === "GET" && url.pathname === "/api/organon/snapshot") {
+        const rootParam = url.searchParams.get("root") || "";
+        return sendJson(res, await getOrganonSnapshot({ root: rootParam }));
+      }
+      if (req.method === "POST" && url.pathname === "/api/organon/prune") {
+        const body = await readRequestJson(req);
+        try {
+          return sendJson(res, await runOrganonAction("prune", body));
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 400);
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/organon/promote") {
+        const body = await readRequestJson(req);
+        try {
+          return sendJson(res, await runOrganonAction("promote", body));
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 400);
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/organon/antibody") {
+        const body = await readRequestJson(req);
+        try {
+          return sendJson(res, await runOrganonAction("antibody", body));
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 400);
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/organon/ui/launch") {
+        const body = await readRequestJson(req);
+        try {
+          return sendJson(res, await launchOrganonUi({ root: body.root || "" }));
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 400);
+        }
       }
       if (req.method === "GET" && url.pathname === "/api/settings") {
         return sendJson(res, dashboardSettings.getDashboardSettings());

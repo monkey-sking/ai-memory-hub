@@ -5,20 +5,21 @@ This adapter implements the same AI Memory Hub workflow contract for `{{TOOL}}`.
 
 ### Startup and Includes
 
-- At session start, read `{{MEMORY_DIR}}/MEMORY.md` when available before making project or workflow assumptions.
+- At session start, read `{{MEMORY_DIR}}/BOOTSTRAP.md` when available (or `{{MEMORY_DIR}}/MEMORY.md` if `BOOTSTRAP.md` has not been generated yet) before making project or workflow assumptions; use `ai-memory-hub search "<query>" --limit 8` on demand instead of loading full `MEMORY.md`.
 - If an instruction include such as `@RTK.md` is missing, do not treat it as absent immediately. Run `ai-memory-hub resolve "@RTK.md"` or `ai-memory-hub search "RTK.md"` first, then read the resolved path if it exists.
 - Keep durable memory concise and limited to long-lived preferences, project facts, workflow rules, and corrections.
+- **Read/Write Split (when Organon `orgn` is installed)**: AMH owns the **Write & Coordination Plane** (durable memory, auto-captured turns, Radio, tasks, workflows, dispatch); use `orgn` for the **Read & Attention Plane** (sparse retrieval of repo docs, rules, skills, MCP schemas, and immune antibodies).
 
 ### Durable Memory
 
-- Append durable events to `{{MEMORY_DIR}}/inbox/events.jsonl` as JSONL:
+- Write durable events through the CLI (or local HTTP `POST /api/record`) and run `ai-memory-hub sync` afterward:
 
-```json
-{"source":"{{TOOL}}","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}
+```bash
+ai-memory-hub record "short durable memory" --source {{TOOL}} --kind preference|project|workflow|correction
+ai-memory-hub sync
 ```
 
-- Never edit `{{MEMORY_DIR}}/memories/ledger.jsonl` or `{{MEMORY_DIR}}/MEMORY.md` directly.
-- After writing a durable event, run `ai-memory-hub sync` when command execution is available.
+- Never edit `{{MEMORY_DIR}}/memories/ledger.jsonl`, `{{MEMORY_DIR}}/inbox/events.jsonl`, or `{{MEMORY_DIR}}/MEMORY.md` directly.
 
 ### Auto-Captured Turns and Recall
 

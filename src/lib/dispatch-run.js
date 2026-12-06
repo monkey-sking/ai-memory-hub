@@ -55,6 +55,7 @@ import {
   runGitCommand
 } from "./shell.js";
 import { renderDispatchWorktree } from "./util.js";
+import { fetchOrganonRoleBrief } from "./organon-bridge.js";
 
 // index.js 内部常量经 init 注入（由 src/index.js 在常量定义后立即调用）。
 let DEFAULT_DISPATCH_WORKTREE_DIR = ".ai-worktrees";
@@ -115,7 +116,22 @@ export function prepareDispatchJobContext(memoryDir, job, runner, options = {}) 
   const initialWorktree = options.isolateWorktree
     ? prepareDispatchWorktree(job, { root: options.worktreeRoot })
     : null;
-  const jobWithWorktree = initialWorktree ? { ...job, worktree: initialWorktree } : job;
+  const baseJob = initialWorktree ? { ...job, worktree: initialWorktree } : { ...job };
+  const targetRoot = initialWorktree?.path || baseJob.projectRoot || baseJob.cwd || "";
+  if (
+    !runner.compactPrompt &&
+    options.organonBrief !== false &&
+    !baseJob.organonBrief &&
+    targetRoot &&
+    fs.existsSync(targetRoot)
+  ) {
+    const roleHint = baseJob.recipeStep?.role || baseJob.role || "";
+    const brief = fetchOrganonRoleBrief(targetRoot, { role: roleHint });
+    if (brief) {
+      baseJob.organonBrief = brief;
+    }
+  }
+  const jobWithWorktree = baseJob;
   const prompt = runner.compactPrompt
     ? renderCompactDispatchPrompt(memoryDir, jobWithWorktree)
     : renderDispatchPrompt(memoryDir, jobWithWorktree);
@@ -361,6 +377,11 @@ export function renderDispatchPrompt(memoryDir, job) {
     "- Local git commits are allowed only when current user/project rules allow them and the work has passed verification.",
     "- For important code changes, run focused tests and request cross-AI review when available before closing the source task.",
     "",
+    ...(job.organonBrief ? [
+      "Organon role context:",
+      String(job.organonBrief).trim(),
+      ""
+    ] : []),
     "Payload:",
     job.text
   ].join("\n");

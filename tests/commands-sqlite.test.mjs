@@ -48,3 +48,37 @@ test("sqlite verify reports consistent on an empty hub", () => {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 });
+
+test("CLI `sqlite verify` propagates exit code 2 on drift and returns 0 after `sqlite resync`", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "index.js");
+  const dir = tmpHub();
+  const run = (args) =>
+    spawnSync(process.execPath, [cliPath, ...args], {
+      env: { ...process.env, AI_MEMORY_DIR: dir, AMH_ORGANON_ENABLED: "0" },
+      encoding: "utf8",
+      windowsHide: true
+    });
+  try {
+    assert.strictEqual(run(["init"]).status, 0);
+    assert.strictEqual(run(["task", "add", "Verify drift exit code", "--by", "codex"]).status, 0);
+    assert.strictEqual(run(["sqlite", "verify"]).status, 0);
+
+    const db = sqliteStore.openStore(path.join(dir, "amh.db"));
+    db.exec("DELETE FROM tasks");
+    sqliteStore.closeStore();
+
+    const drift = run(["sqlite", "verify"]);
+    assert.strictEqual(drift.status, 2, `Expected exit 2 on drift, got ${drift.status}: ${drift.stdout}`);
+    assert.match(drift.stdout, /DRIFT DETECTED/);
+
+    assert.strictEqual(run(["sqlite", "resync"]).status, 0);
+    const recovered = run(["sqlite", "verify"]);
+    assert.strictEqual(recovered.status, 0);
+    assert.match(recovered.stdout, /verdict: consistent/);
+  } finally {
+    try { sqliteStore.closeStore(); } catch {}
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});

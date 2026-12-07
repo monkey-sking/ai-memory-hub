@@ -16,6 +16,44 @@
 - ✅ **不读取 Token** - 完全不接触各工具的认证信息
 - ✅ **纯本地协作** - 所有数据存储在本地
 
+### ⚖️ 为什么值得信？（竞品对比、适用边界与可复跑评测）
+
+#### 1. 跟谁对比：赢在哪，以及什么情况**不要**用 AMH
+
+| 对标方案 | 核心路线 | AMH 赢在哪 | 对方赢在哪（坦诚取舍） |
+| --- | --- | --- | --- |
+| **单工具原生记忆**<br>*(Claude Code / Cursor / Codex 自带记忆)* | 单工具本地规则与会话记忆 | 跨 **5+ 异构 CLI 工具**共享记忆、Radio 线程消息、任务队列与工作流交接 | **只用一个 AI 编码工具、单仓库开发时别装 AMH**，工具自带记忆更省事 |
+| **Mem0**<br>*(Apache-2.0 开源可自托管 / 云端；SDK + MCP)* | LLM 事实抽取 + 向量检索 | **$0 LLM/Embedding 费用**、无需向量库或 Ollama 运维、纯文本 JSONL 可审可恢复，且内置 **Radio / 共享任务 / 工作流 / 审批门禁** | 自动用 LLM 抽取事实与**零词面重叠的向量语义召回**更强；更适合嵌入面向终端用户的 AI 应用 |
+| **Supermemory** | 托管云端记忆 + 连接器 + REST/SDK/MCP | **100% 本地优先**（`~/.ai-memory`）、无需账号/API Key、不触碰 LLM 流量，且支持多 Agent 任务与消息协同 | 多端云同步、Drive/Notion/网页书签生态连接与托管语义 RAG |
+| **Basic Memory** | 本地 Markdown + SQLite + MCP/CLI | 内置**多 Agent 协作总线**（Radio、共享任务队列、工作流、审批门禁、CLI 派发）+ 对话自动采集 + `sqlite verify`/`resync` 对账 | 面向 Obsidian 人工写作的双向链接 Markdown 知识图谱体验更好 |
+| **`claude-mem` / OpenViking** | 单工具深度会话压缩 / 分层向量 Context DB | 纯 CLI（**不依赖 MCP**）、$0 后台压缩/向量费，专注跨工具**写入与协同平面** | `claude-mem` 擅长单工具深度会话摘要；OpenViking 擅长大文档库 `L0→L1→L2` 向量 RAG（读平面可搭配 **Organon**） |
+
+#### 2. 四条可代码自证的安全与零锁定底线
+
+1. **只读巡检 0 字节写入**：`amh status`、`amh sqlite verify`、`amh compact`（默认 dry-run）保证不改任何源 JSONL / Markdown 文件（SHA-256 校验通过）。
+2. **SQLite ↔ JSONL 对账与确定性恢复**：索引发生漂移时 `amh sqlite verify` 返回退出码 **`2`**；运行 `amh sqlite resync` 可从可读 JSONL 确定性重建，验证恢复退出码 **`0`（consistent）**。
+3. **敏感密钥拦截**：`amh sync` 自动拦截疑似密钥写入 `memories/ledger.jsonl` 与 `MEMORY.md`，并在自动采集里直接丢弃含密钥对话、不进归档。
+4. **纯 UTF-8 JSONL，零锁定**：即使卸载 AMH，`memories/ledger.jsonl` 与 `radio/messages.jsonl` 依然可直接用 `jq`/`rg` 读取和迁移。
+
+#### 3. 本机一键复跑对照组评测（零联网、零 API Key）
+
+```bash
+node benchmarks/compare_baselines.mjs
+```
+
+在隔离临时目录模拟 **3 个 Agent（`codex` → `claude` → `gemini`）**、**80 条记忆记录**（8 条中英决策/纠错 + 72 条迭代记录）、1 条阻塞任务交接与 1 条跨 Agent Radio 消息：
+
+| 策略 | 启动上下文 | 跨工具中英召回 | 3-Agent 任务 + Radio 交接 | 零词面重叠改写召回 | 额外 API / 向量成本 |
+| --- | ---: | :---: | :---: | :---: | ---: |
+| **A. 单工具原生记忆** *（各 IDE 孤岛）* | 单工具各自独立 | 0/8 (0%) | 0/3 (0%) | N/A | $0 |
+| **B. 平铺共享 `MEMORY.md`** *（无 FTS5 / 无总线）* | ~1,411 tok | 全文件硬吞 O(N) | 0/3 (0%) | 全量硬读 | $0 |
+| **C. 纯记忆层** *（Mem0 / Supermemory / Basic Memory）* | 按需检索 | 支持 | 0/3（无任务/消息总线） | **强** *（向量模型）* | API / Ollama* |
+| **D. AI Memory Hub (`amh`)** | **~100 tok** (-92.9%) | **8/8 (100%)** | **3/3 (100%)** | **0/3** *（FTS5 诚实边界）* | **$0** |
+
+- **CLI 检索中位耗时**（含完整 Node 进程冷启动 + SQLite FTS5 BM25）：**`132 ms`**。
+- **自动化信任校验（同步纳入 `tests/benchmark-harness.test.mjs`）**：只读命令 0 字节变更 = **PASS** · 漂移检测退出码 `2` = **PASS** · `sqlite resync` 恢复退出码 `0` = **PASS** · 敏感密钥拦截 = **PASS** · 纯 UTF-8 JSONL 零锁定 = **PASS**。
+- **明确公开的边界**：在**零词面重叠的纯语义改写**题上（如记录写 `Stripe webhook_event_id deduplicate`，查询问 *"stop customers from getting billed twice during flaky internet drops"*），纯 SQLite FTS5 为 **0/3**。如果模糊语义改写召回是首要诉求，请搭配或选用带向量检索的 Mem0 / OpenViking。
+
 ### 当前自动执行 Runner
 
 - `codex`、`claude`、`opencode`、`mimocode` 等使用各自 CLI runner。

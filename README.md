@@ -102,34 +102,56 @@ amh task list                            # is anything assigned to me
 
 ---
 
-## Dogfooding numbers
+## Why trust AMH? (Honest comparison, boundaries & reproducible benchmark)
 
-This isn't a demo repo. It's the thing one developer actually runs every day:
+### 1. Where AMH wins — and when NOT to use it
 
-- **813** memory events
+| Alternative | Approach | Where AMH wins | Where the alternative wins (honest trade-off) |
+| --- | --- | --- | --- |
+| **Native Single-Tool Memory** *(Claude Code / Cursor / Codex built-in memory)* | Per-tool local rules & session memory | Shares memory, Radio messages, tasks, and workflows across **5+ heterogeneous CLIs** | **Skip AMH** if you only use one AI coding tool on one repo—built-in memory is simpler with zero setup |
+| **Mem0** *(OSS Apache-2.0 self-hostable or managed cloud; SDK + MCP)* | LLM fact extraction + vector embeddings | **$0 LLM/embedding API fees**, zero vector-DB/Ollama ops, plain UTF-8 JSONL ledger + `sqlite verify`/`resync`, plus **Agent Radio, shared task queue, workflows & approval gates** | Automatic LLM fact extraction & **vector semantic recall** on zero-lexical-overlap paraphrases; ready-to-embed SDK for end-user AI apps |
+| **Supermemory** | Managed cloud memory + connectors + REST/SDK/MCP | **100% local-first** (`~/.ai-memory`), no account/API key, never touches LLM traffic, plus multi-agent task/Radio coordination | Hosted multi-device cloud sync, third-party workspace connectors (Drive/Notion/bookmarks), and managed semantic RAG |
+| **Basic Memory** | Local Markdown + SQLite + MCP/CLI | Built-in **multi-agent coordination bus** (Radio, task queue, workflows, approval gates, CLI dispatch) + automated turn capture + drift reconciliation | Obsidian-native human-authored Markdown knowledge graph with rich bidirectional note linking |
+| **`claude-mem` / OpenViking** | Deep session compression (`claude-mem`) or hierarchical vector Context DB (`OpenViking`) | Plain CLI (**no MCP required**), `$0` background compression/embedding cost, strictly owns the **Write & Coordination Plane** across many tools | `claude-mem` auto-summarizes deep single-tool sessions; OpenViking provides hierarchical `L0→L1→L2` vector RAG over large doc corpora (pairs with **Organon** on the Read Plane) |
+
+**The one-liner:** memory-only tools help *one agent remember*. AMH stops *five different AI tools from working blind*—without cloud lock-in or extra LLM bills.
+
+### 2. Four verifiable safety & zero-lock-in guarantees
+
+1. **Read-only checks modify 0 bytes**: `amh status`, `amh sqlite verify`, and `amh compact` (default dry-run) leave JSONL/Markdown source files **SHA-256 byte-for-byte untouched**.
+2. **Deterministic SQLite ↔ JSONL reconciliation**: `amh sqlite verify` detects index/mirror drift and exits with code **`2`**; `amh sqlite resync` rebuilds SQLite cleanly from plain JSONL back to exit **`0` (`consistent`)**.
+3. **Secret-ingestion guardrail**: `amh sync` blocks sensitive credentials (`looks sensitive`) from entering `memories/ledger.jsonl` or `MEMORY.md`, and drops sensitive auto-captured turns without archiving secrets.
+4. **Plain UTF-8 JSONL, zero lock-in**: Every durable memory (`memories/ledger.jsonl`) and Radio message (`radio/messages.jsonl`) stays human-readable and `jq`/grep-able even if you uninstall AMH tomorrow.
+
+### 3. Reproducible local benchmark (run it yourself)
+
+Run the zero-network, zero-API-key 3-agent handoff benchmark (`codex` → `claude` → `gemini`) on an isolated temporary hub:
+
+```bash
+node benchmarks/compare_baselines.mjs
+```
+
+Measured on **80 seeded memory records** (8 EN+CJK decisions/corrections + 72 sprint notes), 1 blocked task handoff, and 1 threaded Radio message:
+
+| Strategy | Startup Context | Cross-Tool EN+CJK Recall | 3-Agent Task + Radio Handoff | Zero-Overlap Paraphrase Recall | Extra API / Embed Cost |
+| --- | ---: | :---: | :---: | :---: | ---: |
+| **A. Single-Tool Native Memory** *(siloed IDE memory)* | Per-tool | 0/8 (0%) | 0/3 (0%) | N/A | $0 |
+| **B. Flat Shared `MEMORY.md` Dump** *(no FTS5 / no bus)* | ~1,411 tok | Full-file O(N) | 0/3 (0%) | Full dump | $0 |
+| **C. Memory-Only Layer** *(Mem0 / Supermemory / Basic Memory)* | On-demand | Yes | 0/3 (no task/radio bus) | **Strong** *(vector models)* | API / Ollama* |
+| **D. AI Memory Hub (`amh`)** | **~100 tok** (-92.9%) | **8/8 (100%)** | **3/3 (100%)** | **0/3** *(honest FTS5 limit)* | **$0** |
+
+- **CLI Search Latency** (full Node subprocess cold start + SQLite FTS5 BM25): median **`132 ms`**.
+- **Automated Trust Proofs (enforced in `tests/benchmark-harness.test.mjs`)**: read-only `status`/`sqlite verify`/`compact` 0-byte diff = **PASS** · drift detection (exit `2`) = **PASS** · `sqlite resync` recovery (exit `0`) = **PASS** · secret blocked from ledger = **PASS** · plain UTF-8 JSONL = **PASS**.
+- **Explicit limitation shown above**: On zero-lexical-overlap paraphrases (e.g., querying *"stop customers from getting billed twice during flaky internet drops"* when the record only mentions `Stripe invoice webhook_event_id deduplicate`), pure FTS5 scores **0/3**. If fuzzy semantic paraphrase recall is your top priority, pair with or choose a vector-backed layer such as Mem0 or OpenViking.
+
+### 4. Daily dogfooding numbers
+
+Beyond synthetic benchmarks, this is the hub the maintainer runs every day (`amh status`):
+
+- **813** durable memory events
 - **52** cross-agent radio messages
-- **66** tasks (46 done, 20 active)
+- **66** shared tasks (46 done, 20 active)
 - **7** registered agents: `codex`, `claude`, `gemini`, `antigravity`, `opencode`, `mimocode`, `workbuddy`
-
-Verified via `amh status` on the maintainer's machine.
-
----
-
-## How it compares
-
-| | Supermemory | Mem0 | Basic Memory | **AMH** |
-|---|---|---|---|---|
-| Storage | Cloud (self-host on Scale) | Cloud only | Local markdown | **Local SQLite + JSONL** |
-| Needs an account / API key | Yes | Yes | No | **No** |
-| Touches your LLM traffic | Yes | Yes | No | **No** |
-| Memory search | ✅ | ✅ | ✅ | ✅ |
-| Inter-agent messaging | ❌ | ❌ | ❌ | **✅** |
-| Shared task queue | ❌ | ❌ | ❌ | **✅** |
-| Workflows & roles | ❌ | ❌ | ❌ | **✅** |
-| Approval gates | ❌ | ❌ | ❌ | **✅** |
-| Works without MCP | ❌ | ❌ | ❌ | **✅ (plain CLI)** |
-
-**The one-liner:** they sell *remembering*. AMH sells *stopping five agents from working blind*.
 
 ---
 

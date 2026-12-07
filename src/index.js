@@ -607,8 +607,11 @@ async function main() {
     case "sync":
       return syncCommand(rest);
     case "sqlite":
-    case "db":
-      return sqliteCommand(rest, { loadConfig });
+    case "db": {
+      const rc = sqliteCommand(rest, { loadConfig });
+      if (typeof rc === "number" && rc !== 0) process.exitCode = rc;
+      return rc;
+    }
     case "index":
       return indexCommand(rest);
     case "events":

@@ -1381,6 +1381,44 @@ test("sync skipped event logs include source file line and reason", async () => 
   });
 });
 
+test("sync drops sensitive auto-captured turns without archiving secrets while keeping manual sensitive events", async () => {
+  await withHub(async (memoryDir) => {
+    const secretToken = ["sk", "test", "1234567890abcdefghijklmnop"].join("-");
+    await appendJsonl(path.join(memoryDir, "inbox", "events.jsonl"), {
+      id: "capture:codex:deadbeef:1",
+      source: "codex",
+      text: `user pasted api_key=${secretToken}`,
+      metadata: {
+        kind: "turn",
+        tags: ["auto-capture", "codex"]
+      }
+    });
+    await appendJsonl(path.join(memoryDir, "inbox", "events.jsonl"), {
+      id: "manual-sensitive-1",
+      source: "gemini",
+      text: `manual note api_key=${secretToken}`,
+      metadata: {
+        kind: "note"
+      }
+    });
+
+    const sync = runCli(memoryDir, ["sync"]);
+    assert.equal(sync.status, 0, sync.stderr || sync.stdout);
+    assert.match(sync.stdout, /Dropped sensitive auto-captured event capture:codex:deadbeef:1/);
+    assert.match(sync.stdout, /Skipped event manual-sensitive-1 .* looks sensitive\./);
+
+    const remainingInbox = await fs.readFile(path.join(memoryDir, "inbox", "events.jsonl"), "utf8");
+    assert.ok(!remainingInbox.includes("capture:codex:deadbeef:1"));
+    assert.ok(remainingInbox.includes("manual-sensitive-1"));
+
+    const syncedFiles = await fs.readdir(path.join(memoryDir, "synced")).catch(() => []);
+    for (const file of syncedFiles) {
+      const content = await fs.readFile(path.join(memoryDir, "synced", file), "utf8");
+      assert.ok(!content.includes(secretToken), "sensitive auto-captured event must not be archived into synced/");
+    }
+  });
+});
+
 test("snapshotLimit derives compact snapshot section limits for legacy config", async () => {
   await withHub(async (memoryDir) => {
     await fs.writeFile(path.join(memoryDir, "config.json"), JSON.stringify({

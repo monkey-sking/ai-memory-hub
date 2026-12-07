@@ -40,6 +40,7 @@ import {
   stripInjectedBlocks
 } from "../lib/capture-sources.js";
 import { loadProjectIndex, normalizeProjectLabel } from "../lib/project-resolver.js";
+import { looksSensitive } from "../lib/format.js";
 
 const DEFAULT_SCAN_LIMIT = 200;
 const DEFAULT_RECALL_LIMIT = 8;
@@ -191,7 +192,7 @@ export function runCaptureScan(argv, deps) {
   }
 
   const selected = collected.slice(0, limit);
-  const events = selected.map((turn) => ({
+  const candidateEvents = selected.map((turn) => ({
     id: turn.turnId,
     ts: turn.tsEnd || turn.ts || new Date().toISOString(),
     device: os.hostname(),
@@ -210,10 +211,21 @@ export function runCaptureScan(argv, deps) {
       }
     }
   }));
+  const events = [];
+  let skippedSensitive = 0;
+  for (const event of candidateEvents) {
+    if (looksSensitive(event.text)) {
+      skippedSensitive += 1;
+      continue;
+    }
+    events.push(event);
+  }
 
-  if (!dryRun && events.length > 0) {
-    fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
-    for (const event of events) appendJsonl(inboxPath, event);
+  if (!dryRun && selected.length > 0) {
+    if (events.length > 0) {
+      fs.mkdirSync(path.dirname(inboxPath), { recursive: true });
+      for (const event of events) appendJsonl(inboxPath, event);
+    }
     writeCaptureState(config.memoryDir, state);
   }
 
@@ -233,6 +245,7 @@ export function runCaptureScan(argv, deps) {
     limit,
     scannedFiles: perTool.reduce((sum, item) => sum + item.scanned, 0),
     skippedUnchanged: skippedTotal,
+    skippedSensitive,
     turnsFound: collected.length,
     eventsWritten: dryRun ? 0 : events.length,
     skillUsage,

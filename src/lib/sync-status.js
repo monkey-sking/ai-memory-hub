@@ -104,6 +104,13 @@ function rebuildSearchIndex(config) {
   }
 }
 
+function isAutoCapturedTurn(event) {
+  const id = String(event?.id || "");
+  const kind = String(event?.metadata?.kind || "").toLowerCase();
+  const tags = Array.isArray(event?.metadata?.tags) ? event.metadata.tags : [];
+  return id.startsWith("capture:") || kind === "turn" || tags.includes("auto-capture");
+}
+
 export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
   const inboxPath = path.join(config.memoryDir, "inbox", "events.jsonl");
   const eventEntries = readEventsWithLocations(inboxPath);
@@ -139,7 +146,9 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
 
   const backup = backupRun?.preSync || null;
   let synced = 0;
+  let droppedSensitive = 0;
   const remaining = [];
+  const archivedEvents = [];
   const ledger = readLedger(config.memoryDir);
   const knownIds = new Set(ledger.map((item) => item.localEventId || item.id).filter(Boolean));
   const newRecords = [];
@@ -152,6 +161,11 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
       skipReason = "";
     }
     if (skipReason) {
+      if (skipReason === "looks sensitive" && isAutoCapturedTurn(normalizedEvent)) {
+        droppedSensitive += 1;
+        console.log(`Dropped sensitive auto-captured event ${event.id || "(no id)"} at ${formatEventLocation(entry)}.`);
+        continue;
+      }
       console.log(`Skipped event ${event.id || "(no id)"} at ${formatEventLocation(entry)}: ${skipReason}.`);
       remaining.push(event);
       continue;
@@ -159,6 +173,7 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
 
     const localEventId = normalizedEvent.id || createId(normalizedEvent.text);
     if (knownIds.has(localEventId)) {
+      archivedEvents.push(event);
       synced++;
       continue;
     }
@@ -190,6 +205,7 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
     appendJsonl(path.join(config.memoryDir, "memories", "ledger.jsonl"), record);
     recordMemoryRelations(config.memoryDir, record);
     newRecords.push(record);
+    archivedEvents.push(event);
     knownIds.add(localEventId);
     synced++;
   }
@@ -203,6 +219,7 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
       syncedAt: new Date().toISOString(),
       indexed: newRecords.length,
       pending: remaining.length,
+      droppedSensitive,
       projections,
       searchIndexed,
       backupDir: backup?.dir || "",
@@ -217,8 +234,8 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
         }
         : null
     });
-    if (config.sync.archiveIndexedInboxItems !== false) {
-      archiveInbox(config.memoryDir, events.filter((event) => !remaining.includes(event)));
+    if (config.sync.archiveIndexedInboxItems !== false && archivedEvents.length > 0) {
+      archiveInbox(config.memoryDir, archivedEvents);
     }
     writeInboxEvents(inboxPath, remaining);
   }

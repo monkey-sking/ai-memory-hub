@@ -16,6 +16,7 @@ Commands:
   record     Append a local memory event.
   capture    Auto-capture conversation turns from local AI tool transcripts, or recall/repair/schedule them.
   compact    Fold superseded entity events out of the tasks/projects/workflows logs (dry-run by default).
+  dream      Run bounded incremental memory dreaming audit/consolidation (dry-run by default).
   radio      Send, list, and promote cross-agent radio messages.
   sync       Index pending inbox events into the local memory ledger.
   index      Rebuild MEMORY.md, INDEX.md, and the structured local index.
@@ -79,6 +80,10 @@ Examples:
   ${APP_NAME} compact
   ${APP_NAME} compact --entity task --apply
   ${APP_NAME} compact --apply --auto --no-backup
+  ${APP_NAME} dream --dry-run
+  ${APP_NAME} dream --limit 25 --recent-days 7 --json
+  ${APP_NAME} dream --dry-run --llm
+  ${APP_NAME} dream --apply
   ${APP_NAME} radio send "Please review the latest implementation." --from codex --to claude --type review
   ${APP_NAME} radio list --limit 10
   ${APP_NAME} radio promote --id <message-id>

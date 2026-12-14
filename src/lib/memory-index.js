@@ -30,6 +30,7 @@ import {
   inferScope,
   sanitizeInlineText,
   sortByImportance,
+  summarizeText,
   textMentionsResolveQuery
 } from "./format.js";
 import { readMemoryLifecycleOperations } from "./io.js";
@@ -81,6 +82,8 @@ const MEMORY_ACCESS_STALE_DECAY_RATE_PER_DAY = 0.5;
 const MEMORY_ACCESS_MAX_HEAT = 12;
 const MEMORY_ACCESS_MAX_STALE_PENALTY = 24;
 const STARTUP_MEMORY_LIMIT = 8;
+const BOOTSTRAP_LINE_MAX_CHARS = 360;
+const BOOTSTRAP_MAP_PROJECT_LIMIT = 8;
 
 function isStaleOperationalRadioMemory(memory, text) {
   return isOperationalRadioMemory(memory, text) && getMemoryAgeDays(memory) > STALE_OPERATIONAL_RADIO_AFTER_DAYS;
@@ -238,9 +241,20 @@ export function buildMemoryIndex(memories, config) {
 
 function selectStartupMemoryRecords(records = [], _config = {}) {
   return [...records]
-    .filter((record) => !record.superseded && isStartupMemoryRecord(record))
+    .filter((record) => isMemoryLifecycleVisible(record) && isStartupMemoryRecord(record))
     .sort(sortByImportance)
     .slice(0, STARTUP_MEMORY_LIMIT);
+}
+
+function renderBootstrapMemoryLine(memory) {
+  const cleanText = sanitizeInlineText(memory.text);
+  if (cleanText.length <= BOOTSTRAP_LINE_MAX_CHARS) {
+    return renderMemoryLine(memory);
+  }
+  return renderMemoryLine({
+    ...memory,
+    text: summarizeText(cleanText, BOOTSTRAP_LINE_MAX_CHARS)
+  });
 }
 
 export function renderMemorySnapshot(index, config, options = {}) {
@@ -317,7 +331,16 @@ export function renderMemorySnapshot(index, config, options = {}) {
 }
 
 export function renderBootstrapSnapshot(index, config) {
-  const startup = selectStartupMemoryRecords(index.records || [], config);
+  const allRecords = Array.isArray(index.records) ? index.records : [];
+  const visibleRecords = allRecords.filter((item) => isMemoryLifecycleVisible(item));
+  const startup = selectStartupMemoryRecords(visibleRecords, config);
+  const visibleCore = visibleRecords.filter((item) => item.layer === "core").length;
+  const visibleWorking = visibleRecords.filter((item) => item.layer === "working").length;
+  const visibleArchive = visibleRecords.filter((item) => item.layer === "archive").length;
+  const activeProjects = countBy(
+    visibleRecords.map((item) => item.project || item.metadata?.project || "").filter(Boolean)
+  ).slice(0, BOOTSTRAP_MAP_PROJECT_LIMIT);
+
   const lines = [
     "# AI Memory Hub Bootstrap",
     "",
@@ -334,8 +357,26 @@ export function renderBootstrapSnapshot(index, config) {
     lines.push("- No startup-critical memories found.");
   } else {
     for (const memory of startup) {
-      lines.push(renderMemoryLine(memory));
+      lines.push(renderBootstrapMemoryLine(memory));
     }
+  }
+  lines.push("");
+  lines.push("## Memory Map (On-Demand Pointers)");
+  lines.push("");
+  lines.push(
+    `- Active memory: ${visibleRecords.length} visible (core: ${visibleCore}, working: ${visibleWorking}, archive: ${visibleArchive}; total indexed: ${index.stats?.records ?? allRecords.length}).`
+  );
+  lines.push(
+    "- Query on demand instead of reading `MEMORY.md`: `ai-memory-hub search \"<query>\" --limit 8` | `ai-memory-hub capture recall \"<topic>\" --limit 5`."
+  );
+  if (activeProjects.length > 0) {
+    lines.push("- Top active projects:");
+    for (const item of activeProjects) {
+      const safeProject = sanitizeInlineText(item.key);
+      lines.push(`  - \`${safeProject}\` (${item.count}) — \`ai-memory-hub search "${safeProject}" --limit 8\``);
+    }
+  } else {
+    lines.push("- Top active projects: none.");
   }
   lines.push("");
   return lines.join("\n");

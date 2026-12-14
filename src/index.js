@@ -115,6 +115,8 @@ import { workflowNodeCommand } from "./commands/workflow-node.js";
 import { taskCommand, taskSpecCommand } from "./commands/task.js";
 import { compactCommand } from "./commands/compact.js";
 const compactCommandDeps = { backupHub, ensureHub, loadConfig };
+import { dreamCommand } from "./commands/dream.js";
+const dreamCommandDeps = { ensureHub, loadConfig, readLedger, rebuildMemoryOutputs, runAutomaticBackupStrategy, withHubLock };
 const taskCommandDeps = { appendSkillCandidates, assertTaskStatus, createRadioMessage, createTask, createTaskNote, ensureHub, findTaskIndex, getClaimTtlMs, isClaimStale, loadConfig, loadTaskSpecContext, releaseStaleClaim, resolveTaskSpecFromArgs, runTaskSpec, summarizeTaskSpec, touchAgentStatus, updateTask, validateTaskSpecDocument, withHubLock };
 import {
   readTasks, writeTasks, readWorkflows, writeWorkflows, readProjects, writeProjects,
@@ -623,6 +625,8 @@ async function main() {
     case "compact":
     case "gc":
       return compactCommand(rest, compactCommandDeps);
+    case "dream":
+      return dreamCommand(rest, dreamCommandDeps);
     case "snapshot":
       return snapshotCommand(rest);
     case "resolve":

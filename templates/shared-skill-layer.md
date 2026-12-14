@@ -8,6 +8,7 @@ This adapter implements the same AI Memory Hub workflow contract for `{{TOOL}}`.
 - At session start, read `{{MEMORY_DIR}}/BOOTSTRAP.md` when available (or `{{MEMORY_DIR}}/MEMORY.md` if `BOOTSTRAP.md` has not been generated yet) before making project or workflow assumptions; use `ai-memory-hub search "<query>" --limit 8` on demand instead of loading full `MEMORY.md`.
 - If an instruction include such as `@RTK.md` is missing, do not treat it as absent immediately. Run `ai-memory-hub resolve "@RTK.md"` or `ai-memory-hub search "RTK.md"` first, then read the resolved path if it exists.
 - Keep durable memory concise and limited to long-lived preferences, project facts, workflow rules, and corrections.
+- Record by purpose, not exhaustively: skip transient repo/git/screen state readable directly from files; only record cross-session decisions, constraints, and verified lessons.
 - **Read/Write Split (when Organon `orgn` is installed)**: AMH owns the **Write & Coordination Plane** (durable memory, auto-captured turns, Radio, tasks, workflows, dispatch); use `orgn` for the **Read & Attention Plane** (sparse retrieval of repo docs, rules, skills, MCP schemas, and immune antibodies).
 
 ### Durable Memory

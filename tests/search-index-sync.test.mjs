@@ -138,3 +138,49 @@ test("search warns when the FTS5 index lags the ledger", async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("idle sync uses WAL and skips rewriting unchanged outputs and FTS5 index", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = await fs.mkdtemp(path.join(repoRoot, ".tmp-amh-fts-skip-"));
+  try {
+    await seedHub(dir);
+
+    const dbPath = path.join(dir, "search-index.db");
+    const indexMd = path.join(dir, "INDEX.md");
+    const indexJson = path.join(dir, "memories", "index.json");
+    const memoryMd = path.join(dir, "MEMORY.md");
+
+    const observer = new DatabaseSync(dbPath);
+    try {
+      const modeRow = observer.prepare("PRAGMA journal_mode").get();
+      assert.equal(String(modeRow.journal_mode).toLowerCase(), "wal");
+
+      const dvBefore = Number(observer.prepare("PRAGMA data_version").get().data_version);
+      const statBefore = await Promise.all([
+        fs.stat(indexMd, { bigint: true }),
+        fs.stat(indexJson, { bigint: true }),
+        fs.stat(memoryMd, { bigint: true })
+      ]);
+
+      const idleRes = run(dir, ["sync"]);
+      assert.equal(idleRes.status, 0, idleRes.stderr);
+      assert.match(idleRes.stdout, /Rebuilt FTS5 search index: 1 record\(s\) \(up to date\)/);
+
+      const dvAfter = Number(observer.prepare("PRAGMA data_version").get().data_version);
+      const statAfter = await Promise.all([
+        fs.stat(indexMd, { bigint: true }),
+        fs.stat(indexJson, { bigint: true }),
+        fs.stat(memoryMd, { bigint: true })
+      ]);
+
+      assert.equal(dvAfter, dvBefore, "idle sync must perform zero SQLite writes to search-index.db");
+      assert.equal(statAfter[0].mtimeNs, statBefore[0].mtimeNs, "idle sync must not rewrite INDEX.md");
+      assert.equal(statAfter[1].mtimeNs, statBefore[1].mtimeNs, "idle sync must not rewrite memories/index.json");
+      assert.equal(statAfter[2].mtimeNs, statBefore[2].mtimeNs, "idle sync must not rewrite MEMORY.md");
+    } finally {
+      observer.close();
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

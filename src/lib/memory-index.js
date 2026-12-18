@@ -19,6 +19,7 @@
 //           scoreMemoryAccessHeat / scoreStaleMemoryAccessPenalty
 //           getStaleWorkingContextPenalty / isStaleOperationalRadioMemory
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mergeMemoryAccessMetadata, normalizeRefValues } from "./entity-factory.js";
@@ -481,6 +482,60 @@ export function analyzeInstructionIncludes(config, options = {}) {
   return diagnostics;
 }
 
+const MEMORY_OUTPUT_SOURCE_FILES = [
+  ["memories", "ledger.jsonl"],
+  ["memories", "operations.jsonl"],
+  ["config.json"],
+  ["profile.md"]
+];
+
+const MEMORY_OUTPUT_TARGETS = [
+  ["MEMORY.md"],
+  ["BOOTSTRAP.md"],
+  ["INDEX.md"],
+  ["memories", "index.json"]
+];
+
+function getMemoryOutputsFingerprintFile(memoryDir) {
+  return path.join(memoryDir, "state", "memory-outputs-fingerprint.txt");
+}
+
+export function computeMemoryOutputsFingerprint(config) {
+  const hash = crypto.createHash("sha1");
+  for (const parts of MEMORY_OUTPUT_SOURCE_FILES) {
+    const filePath = path.join(config.memoryDir, ...parts);
+    const label = parts.join("/");
+    try {
+      const st = fs.statSync(filePath);
+      hash.update(`${label}:${st.size}:${Math.trunc(st.mtimeMs)}\n`);
+    } catch {
+      hash.update(`${label}:missing\n`);
+    }
+  }
+  const limits = resolveSnapshotLimits(config);
+  hash.update(`limits:${JSON.stringify(limits)}\n`);
+  return hash.digest("hex");
+}
+
+export function areMemoryOutputsFresh(config) {
+  const fpFile = getMemoryOutputsFingerprintFile(config.memoryDir);
+  let stored = "";
+  try {
+    stored = fs.readFileSync(fpFile, "utf8").trim();
+  } catch {
+    return false;
+  }
+  if (!stored || stored !== computeMemoryOutputsFingerprint(config)) {
+    return false;
+  }
+  for (const parts of MEMORY_OUTPUT_TARGETS) {
+    if (!fs.existsSync(path.join(config.memoryDir, ...parts))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // 重建 memory 输出文件（MEMORY.md / BOOTSTRAP.md / INDEX.md / memories/index.json）。
 // 原为 index.js 内部 hub —— 被 merge/search/memory CommandDeps 注入，且被 syncIndexedEvents /
 // restoreBackup / runMemoryHealthRepair 调用。第 32 批先把它拔到本模块（主题同属 memory 输出），
@@ -491,4 +546,17 @@ export function rebuildMemoryOutputs(config, ledger) {
   writeFileAtomic(path.join(config.memoryDir, "BOOTSTRAP.md"), renderBootstrapSnapshot(index, config), "utf8");
   writeFileAtomic(path.join(config.memoryDir, "INDEX.md"), renderIndexMarkdown(index), "utf8");
   writeJson(path.join(config.memoryDir, "memories", "index.json"), index);
+  try {
+    const fpFile = getMemoryOutputsFingerprintFile(config.memoryDir);
+    fs.mkdirSync(path.dirname(fpFile), { recursive: true });
+    writeFileAtomic(fpFile, `${computeMemoryOutputsFingerprint(config)}\n`, "utf8");
+  } catch { /* best-effort */ }
+}
+
+export function rebuildMemoryOutputsIfStale(config) {
+  if (areMemoryOutputsFresh(config)) {
+    return false;
+  }
+  rebuildMemoryOutputs(config, readLedger(config.memoryDir));
+  return true;
 }

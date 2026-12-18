@@ -6,11 +6,19 @@
  * BM25 ranking for relevance scoring.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const INDEX_DB_NAME = "search-index.db";
+const SEARCH_SOURCE_FILES = [
+  ["memories", "ledger.jsonl"],
+  ["tasks", "tasks.jsonl"],
+  ["radio", "messages.jsonl"],
+  ["workflows", "workflows.jsonl"],
+  ["prompts", "templates.jsonl"]
+];
 
 /**
  * Preprocess text for FTS5: add spaces between CJK characters
@@ -31,6 +39,15 @@ export function createSearchDb(memoryDir) {
   const dbPath = path.join(memoryDir, INDEX_DB_NAME);
   const isNew = !fs.existsSync(dbPath);
   const db = new DatabaseSync(dbPath);
+
+  // Per-connection WAL & SSD write-hygiene PRAGMAs (`synchronous=NORMAL` is per-connection in SQLite)
+  try {
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA synchronous = NORMAL");
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA temp_store = MEMORY");
+    db.exec("PRAGMA wal_autocheckpoint = 400");
+  } catch { /* best-effort on readonly/restricted handles */ }
 
   if (isNew) {
     db.exec(`
@@ -59,6 +76,21 @@ export function createSearchDb(memoryDir) {
   return db;
 }
 
+export function computeSearchSourcesFingerprint(memoryDir) {
+  const hash = crypto.createHash("sha1");
+  for (const parts of SEARCH_SOURCE_FILES) {
+    const filePath = path.join(memoryDir, ...parts);
+    const label = parts.join("/");
+    try {
+      const st = fs.statSync(filePath);
+      hash.update(`${label}:${st.size}:${Math.trunc(st.mtimeMs)}\n`);
+    } catch {
+      hash.update(`${label}:missing\n`);
+    }
+  }
+  return hash.digest("hex");
+}
+
 function getMeta(db, key) {
   try {
     const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
@@ -73,102 +105,190 @@ function setMeta(db, key, value) {
 }
 
 /**
- * Clear and rebuild the search index from all data sources.
+ * Clear and rebuild the search index from all data sources inside a single WAL transaction.
+ * When `ifChanged: true` is passed and all source JSONL fingerprints match `meta.source_fingerprint`,
+ * skips rewriting `search_index` completely (0 bytes written to disk).
  */
-export function rebuildIndex(db, memoryDir) {
-  // Clear existing index
-  db.exec("DELETE FROM search_index");
+export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) {
+  const fingerprint = computeSearchSourcesFingerprint(memoryDir);
+  if (ifChanged) {
+    const storedFp = getMeta(db, "source_fingerprint");
+    const storedTotalRaw = getMeta(db, "total_indexed");
+    if (storedFp && storedFp === fingerprint && storedTotalRaw !== null) {
+      const storedTotal = Number(storedTotalRaw);
+      if (Number.isFinite(storedTotal) && storedTotal >= 0) {
+        if (storedTotal === 0) {
+          return { indexed: 0, skipped: true };
+        }
+        try {
+          const hasRow = db.prepare("SELECT 1 FROM search_index LIMIT 1").get();
+          if (hasRow) {
+            return { indexed: storedTotal, skipped: true };
+          }
+        } catch {
+          // fall through to rebuild
+        }
+      }
+    }
+  }
+
+  const insertStmt = db.prepare(
+    `INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
 
   let indexed = 0;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // Clear existing index
+    db.exec("DELETE FROM search_index");
 
-  // Index memories/ledger
-  const ledgerPath = path.join(memoryDir, "memories", "ledger.jsonl");
-  if (fs.existsSync(ledgerPath)) {
-    const lines = fs.readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      try {
-        const record = JSON.parse(line);
-        if (!record.id) continue;
-        const content = tokenizeChinese(record.text || "");
-        const title = tokenizeChinese(record.metadata?.title || "");
-        const tags = Array.isArray(record.tags) ? record.tags.join(" ") : "";
-        db.exec(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-          VALUES ('memory', '${esc(record.id)}', '${esc(title)}', '${esc(content)}', '${esc(record.kind || "")}', '${esc(record.project || "")}', '${esc(tokenizeChinese(tags))}', '${esc(record.ts || "")}')`);
-        indexed++;
-      } catch { /* skip malformed lines */ }
+    // Index memories/ledger
+    const ledgerPath = path.join(memoryDir, "memories", "ledger.jsonl");
+    if (fs.existsSync(ledgerPath)) {
+      const lines = fs.readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if (!record.id) continue;
+          const content = tokenizeChinese(record.text || "");
+          const title = tokenizeChinese(record.metadata?.title || "");
+          const tags = Array.isArray(record.tags) ? record.tags.join(" ") : "";
+          insertStmt.run(
+            "memory",
+            String(record.id),
+            title,
+            content,
+            String(record.kind || ""),
+            String(record.project || ""),
+            tokenizeChinese(tags),
+            String(record.ts || "")
+          );
+          indexed++;
+        } catch { /* skip malformed lines */ }
+      }
     }
+
+    // Index tasks
+    const tasksPath = path.join(memoryDir, "tasks", "tasks.jsonl");
+    if (fs.existsSync(tasksPath)) {
+      const lines = fs.readFileSync(tasksPath, "utf8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if (!record.id) continue;
+          const content = tokenizeChinese(record.description || record.handoff || "");
+          const title = tokenizeChinese(record.title || "");
+          insertStmt.run(
+            "task",
+            String(record.id),
+            title,
+            content,
+            String(record.status || ""),
+            String(record.project || ""),
+            "",
+            String(record.createdAt || "")
+          );
+          indexed++;
+        } catch { /* skip */ }
+      }
+    }
+
+    // Index radio messages
+    const radioPath = path.join(memoryDir, "radio", "messages.jsonl");
+    if (fs.existsSync(radioPath)) {
+      const lines = fs.readFileSync(radioPath, "utf8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if (!record.id) continue;
+          const content = tokenizeChinese(record.text || "");
+          insertStmt.run(
+            "radio",
+            String(record.id),
+            "",
+            content,
+            String(record.type || ""),
+            String(record.project || ""),
+            "",
+            String(record.ts || "")
+          );
+          indexed++;
+        } catch { /* skip */ }
+      }
+    }
+
+    // Index workflows
+    const workflowsPath = path.join(memoryDir, "workflows", "workflows.jsonl");
+    if (fs.existsSync(workflowsPath)) {
+      const lines = fs.readFileSync(workflowsPath, "utf8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if (!record.id) continue;
+          const content = tokenizeChinese(record.description || "");
+          const title = tokenizeChinese(record.title || "");
+          insertStmt.run(
+            "workflow",
+            String(record.id),
+            title,
+            content,
+            String(record.status || ""),
+            String(record.project || ""),
+            "",
+            String(record.createdAt || "")
+          );
+          indexed++;
+        } catch { /* skip */ }
+      }
+    }
+
+    // Index prompt templates
+    const promptsPath = path.join(memoryDir, "prompts", "templates.jsonl");
+    if (fs.existsSync(promptsPath)) {
+      const lines = fs.readFileSync(promptsPath, "utf8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if (!record.id) continue;
+          const content = tokenizeChinese(record.content || "");
+          const title = tokenizeChinese(record.name || "");
+          insertStmt.run(
+            "prompt",
+            String(record.id),
+            title,
+            content,
+            String(record.type || ""),
+            "",
+            "",
+            String(record.createdAt || "")
+          );
+          indexed++;
+        } catch { /* skip */ }
+      }
+    }
+
+    setMeta(db, "source_fingerprint", fingerprint);
+    setMeta(db, "last_rebuilt", new Date().toISOString());
+    setMeta(db, "total_indexed", String(indexed));
+    db.exec("COMMIT");
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+    throw err;
   }
 
-  // Index tasks
-  const tasksPath = path.join(memoryDir, "tasks", "tasks.jsonl");
-  if (fs.existsSync(tasksPath)) {
-    const lines = fs.readFileSync(tasksPath, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      try {
-        const record = JSON.parse(line);
-        if (!record.id) continue;
-        const content = tokenizeChinese(record.description || record.handoff || "");
-        const title = tokenizeChinese(record.title || "");
-        db.exec(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-          VALUES ('task', '${esc(record.id)}', '${esc(title)}', '${esc(content)}', '${esc(record.status || "")}', '${esc(record.project || "")}', '', '${esc(record.createdAt || "")}')`);
-        indexed++;
-      } catch { /* skip */ }
-    }
-  }
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch { /* best-effort */ }
 
-  // Index radio messages
-  const radioPath = path.join(memoryDir, "radio", "messages.jsonl");
-  if (fs.existsSync(radioPath)) {
-    const lines = fs.readFileSync(radioPath, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      try {
-        const record = JSON.parse(line);
-        if (!record.id) continue;
-        const content = tokenizeChinese(record.text || "");
-        db.exec(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-          VALUES ('radio', '${esc(record.id)}', '', '${esc(content)}', '${esc(record.type || "")}', '${esc(record.project || "")}', '', '${esc(record.ts || "")}')`);
-        indexed++;
-      } catch { /* skip */ }
-    }
-  }
+  return { indexed, skipped: false };
+}
 
-  // Index workflows
-  const workflowsPath = path.join(memoryDir, "workflows", "workflows.jsonl");
-  if (fs.existsSync(workflowsPath)) {
-    const lines = fs.readFileSync(workflowsPath, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      try {
-        const record = JSON.parse(line);
-        if (!record.id) continue;
-        const content = tokenizeChinese(record.description || "");
-        const title = tokenizeChinese(record.title || "");
-        db.exec(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-          VALUES ('workflow', '${esc(record.id)}', '${esc(title)}', '${esc(content)}', '${esc(record.status || "")}', '${esc(record.project || "")}', '', '${esc(record.createdAt || "")}')`);
-        indexed++;
-      } catch { /* skip */ }
-    }
-  }
-
-  // Index prompt templates
-  const promptsPath = path.join(memoryDir, "prompts", "templates.jsonl");
-  if (fs.existsSync(promptsPath)) {
-    const lines = fs.readFileSync(promptsPath, "utf8").split("\n").filter(Boolean);
-    for (const line of lines) {
-      try {
-        const record = JSON.parse(line);
-        if (!record.id) continue;
-        const content = tokenizeChinese(record.content || "");
-        const title = tokenizeChinese(record.name || "");
-        db.exec(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-          VALUES ('prompt', '${esc(record.id)}', '${esc(title)}', '${esc(content)}', '${esc(record.type || "")}', '', '', '${esc(record.createdAt || "")}')`);
-        indexed++;
-      } catch { /* skip */ }
-    }
-  }
-
-  setMeta(db, "last_rebuilt", new Date().toISOString());
-  setMeta(db, "total_indexed", String(indexed));
-  return indexed;
+/**
+ * Clear and rebuild the search index from all data sources.
+ */
+export function rebuildIndex(db, memoryDir, options = {}) {
+  return rebuildIndexDetailed(db, memoryDir, options).indexed;
 }
 
 /**

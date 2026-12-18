@@ -34,7 +34,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appendJsonl } from "../event-writer.js";
-import { createSearchDb, rebuildIndex, tokenizeChinese } from "../fts5-search.js";
+import { createSearchDb, rebuildIndexDetailed, tokenizeChinese } from "../fts5-search.js";
 import { recordMemoryRelations } from "../relations.js";
 import { countBackupDirs } from "./backup.js";
 import { countJsonlFiles, createId, getOption, positionalArgs, readJson, writeJson } from "./cli.js";
@@ -48,7 +48,7 @@ import { ensureHub, rebuildEventSourcedProjections } from "./entity-models.js";
 import { readProjects, readTasks, readWorkflows } from "./entity-repo.js";
 import { formatEventLocation, getMemoryEventSkipReason, trimOutput } from "./format.js";
 import { archiveInbox, describeLock, readEvents, readEventsWithLocations, readLatestRelayStatusByThread, readLockEvents, writeInboxEvents } from "./io.js";
-import { rebuildMemoryOutputs } from "./memory-index.js";
+import { rebuildMemoryOutputs, rebuildMemoryOutputsIfStale } from "./memory-index.js";
 import { normalizeMemoryEvent, normalizeMemoryKind, normalizeMemoryMetadata, parseListOption, readLedger } from "./memory-normalize.js";
 import { readRadioMessages } from "./radio-messages.js";
 import { getRunnerProfile, getToolRunner } from "./runner-core.js";
@@ -85,14 +85,14 @@ export const PROJECT_VISIBLE_STATUSES = ["active", "paused", "planning"];
  * 用「整体重建」而不是增量插入：重建 ~900 条实测仅 **0.09 秒**，
  * 幂等且能顺带治好已经落后的索引，比增量补齐更简单也更安全。
  */
-function rebuildSearchIndex(config) {
+function rebuildSearchIndex(config, { ifChanged = false } = {}) {
   let db = null;
   try {
     db = createSearchDb(config.memoryDir);
-    return rebuildIndex(db, config.memoryDir);
+    return rebuildIndexDetailed(db, config.memoryDir, { ifChanged });
   } catch {
     // 搜索索引重建失败不该让 sync 本身失败 —— `amh search rebuild` 随时能修。
-    return 0;
+    return { indexed: 0, skipped: false };
   } finally {
     if (db) {
       try {
@@ -122,21 +122,20 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
       includePreSync: events.length > 0
   });
   if (events.length === 0) {
-    let searchIndexed = 0;
-    if (!dryRun) {
-      rebuildMemoryOutputs(config, readLedger(config.memoryDir));
-      // 这条「无事可做」的早退路径也必须重建搜索索引：它是常态路径
-      // （capture 定时器多数轮次都扫到 0 条新 turn），漏在这里会让落后的
-      // FTS5 一直落后下去 —— 正是这个 bug 当初能长期潜伏的原因。
-      searchIndexed = rebuildSearchIndex(config);
-    }
+    let searchResult = { indexed: 0, skipped: false };
     const projections = dryRun ? null : rebuildEventSourcedProjections(config.memoryDir);
+    if (!dryRun) {
+      rebuildMemoryOutputsIfStale(config);
+      // 无新事件的早退路径按源 JSONL 指纹检查：落后则单事务重建，未变化则 0 写盘跳过。
+      searchResult = rebuildSearchIndex(config, { ifChanged: true });
+    }
     console.log("No pending memory events.");
     if (projections) {
       console.log(`Rebuilt event-sourced projections: tasks=${projections.tasks}, workflows=${projections.workflows}, projects=${projections.projects}.`);
     }
-    if (searchIndexed) {
-      console.log(`Rebuilt FTS5 search index: ${searchIndexed} record(s).`);
+    if (searchResult.indexed) {
+      const suffix = searchResult.skipped ? " (up to date)" : "";
+      console.log(`Rebuilt FTS5 search index: ${searchResult.indexed} record(s)${suffix}.`);
     }
     if (backupRun?.created.length) {
       console.log(`Created ${backupRun.created.length} scheduled backup(s).`);
@@ -214,7 +213,8 @@ export function syncIndexedEvents(config, dryRun, allowSensitive = false) {
     const updatedLedger = [...ledger, ...newRecords];
     rebuildMemoryOutputs(config, updatedLedger);
     const projections = rebuildEventSourcedProjections(config.memoryDir);
-    const searchIndexed = rebuildSearchIndex(config);
+    const searchResult = rebuildSearchIndex(config, { ifChanged: false });
+    const searchIndexed = searchResult.indexed;
     writeJson(path.join(config.memoryDir, "state", "last-sync.json"), {
       syncedAt: new Date().toISOString(),
       indexed: newRecords.length,

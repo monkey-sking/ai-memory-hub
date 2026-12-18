@@ -164,8 +164,14 @@ export function replayEntityEvents(events, definition) {
 export function materializeEntityProjection(memoryDir, definition) {
   const records = replayEntityEvents(readEntityEvents(memoryDir, definition), definition);
   const file = getEntityProjectionFile(memoryDir, definition);
+  const nextContent = records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : "");
+  try {
+    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === nextContent) {
+      return records;
+    }
+  } catch { /* fall through to write */ }
   ensureDir(path.dirname(file));
-  writeFileAtomic(file, records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : ""), "utf8");
+  writeFileAtomic(file, nextContent, "utf8");
   return records;
 }
 

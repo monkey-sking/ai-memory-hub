@@ -75,9 +75,26 @@ const TOOLS = [
         project: { type: "string" },
         tags: { type: "string", description: "Comma-separated tags" },
         priority: { type: "string", enum: ["high", "normal", "low"], default: "normal" },
-        ttl: { type: "number", description: "TTL in days" }
+        ttl: { type: "number", description: "TTL in days" },
+        fleeting: { type: "boolean", description: "Stage as unreviewed fleeting memory (excluded from formal memory/BOOTSTRAP until promoted)" }
       },
       required: ["text", "source"]
+    }
+  },
+  {
+    name: "amh_fleeting",
+    description: "Inspect, promote, or discard staged fleeting memories awaiting review",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "promote", "discard"], default: "list" },
+        id: { type: "string", description: "Fleeting memory ID (required for promote/discard)" },
+        project: { type: "string" },
+        kind: { type: "string", description: "Optional formal kind override when promoting" },
+        reason: { type: "string" },
+        by: { type: "string" },
+        limit: { type: "number", default: 20 }
+      }
     }
   },
   {
@@ -270,7 +287,23 @@ async function handleRequest(msg) {
         if (args.tags) amhArgs.push("--tags", args.tags);
         if (args.priority) amhArgs.push("--priority", args.priority);
         if (args.ttl) amhArgs.push("--ttl", String(args.ttl));
+        if (args.fleeting) amhArgs.push("--fleeting");
         break;
+      case "amh_fleeting": {
+        const act = args?.action || "list";
+        amhArgs = ["memory", "fleeting", act];
+        if (act === "list") {
+          amhArgs.push("--json");
+          if (args?.project) amhArgs.push("--project", args.project);
+          if (args?.limit) amhArgs.push("--limit", String(args.limit));
+        } else {
+          if (args?.id) amhArgs.push("--id", args.id);
+          if (args?.kind) amhArgs.push("--kind", args.kind);
+          if (args?.reason) amhArgs.push("--reason", args.reason);
+          if (args?.by) amhArgs.push("--by", args.by);
+        }
+        break;
+      }
       case "amh_search":
         amhArgs = ["search", args.query, "--limit", String(args.limit || 10)];
         if (args.mode) amhArgs.push("--mode", args.mode);

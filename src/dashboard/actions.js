@@ -24,6 +24,9 @@ export function createDashboardActionsApi({
   invalidateToolDetectionCache,
   materializeEntityProjection,
   pullCommand,
+  listFleetingAction,
+  promoteFleetingAction,
+  discardFleetingAction,
   radioPromoteCommand,
   readEntityEvents,
   readTasks,
@@ -49,8 +52,44 @@ export function createDashboardActionsApi({
       const list = Array.isArray(value) ? value.join(",") : value;
       if (list) args.push(flag, String(list));
     }
+    if (body.fleeting === true || body.staging === true || String(body.state || "").toLowerCase() === "fleeting") {
+      args.push("--fleeting");
+    }
     const result = recordCommand(args);
-    return { ok: true, relations: result?.relations || [], status: getStatusObject() };
+    return { ok: true, id: result?.event?.id || "", fleeting: args.includes("--fleeting"), relations: result?.relations || [], status: getStatusObject() };
+  }
+
+  function listDashboardFleeting(config, opts = {}) {
+    if (typeof listFleetingAction !== "function") {
+      return { ok: true, total: 0, items: [] };
+    }
+    const data = listFleetingAction(config, opts);
+    return { ok: true, total: data.total, items: data.items };
+  }
+
+  function promoteDashboardFleeting(config, body = {}) {
+    if (typeof promoteFleetingAction !== "function") {
+      throw new Error("fleeting promote action unavailable");
+    }
+    const res = promoteFleetingAction(config, {
+      id: body.id || "",
+      kind: body.kind || "",
+      reason: body.reason || "dashboard-promote",
+      by: body.by || "dashboard"
+    });
+    return { ...res, status: getStatusObject() };
+  }
+
+  function discardDashboardFleeting(config, body = {}) {
+    if (typeof discardFleetingAction !== "function") {
+      throw new Error("fleeting discard action unavailable");
+    }
+    const res = discardFleetingAction(config, {
+      id: body.id || "",
+      reason: body.reason || "dashboard-discard",
+      by: body.by || "dashboard"
+    });
+    return { ...res, status: getStatusObject() };
   }
 
   function sendDashboardRadio(config, body = {}) {
@@ -415,7 +454,10 @@ export function createDashboardActionsApi({
     applyDashboardInstall,
     claimDashboardTask,
     dispatchDashboardMarvis,
+    discardDashboardFleeting,
     getDashboardInstallPreview,
+    listDashboardFleeting,
+    promoteDashboardFleeting,
     promoteDashboardRadio,
     pullDashboardMemory,
     purgeDashboardTask,

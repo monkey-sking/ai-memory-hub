@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expandSynonyms } from "./util.js";
-import { getOption, isPlainObject, createId, readJson } from "./cli.js";
+import { getOption, hasFlag, isPlainObject, createId, readJson } from "./cli.js";
 import { mergeMemoryAccessMetadata, normalizeRefValues, parseJsonObjectCandidate } from "./entity-factory.js";
 import { readEvents } from "./io.js";
 import { sanitizeInlineText, parseLooseJsonMemoryEvent, sanitizeLedgerText, sortByImportance, titleCase, extractKeywords, normalizeSearchText, extractSearchTerms } from "./format.js";
@@ -56,7 +56,9 @@ export function hasMemoryFilters(filters = {}) {
     filters.thread ||
     filters.taskId ||
     filters.workflowId ||
-    filters.radioId
+    filters.radioId ||
+    filters.state ||
+    filters.includeFleeting
   );
 }
 
@@ -137,10 +139,18 @@ export function getDaysSinceTimestamp(value) {
  * 判据与 `memory-index.js` 的快照路径（`!item.superseded && isMemoryLifecycleVisible(item)`）
  * 对齐；写在这里可以让所有调用点一次性生效，不必各自补哨兵。
  */
+export function isMemoryFleeting(record) {
+  const lifecycle = record.lifecycle || record.metadata?.lifecycle || {};
+  if (record.superseded || record.metadata?.superseded || lifecycle.superseded) return false;
+  if (lifecycle.state !== "fleeting") return false;
+  const expiresAt = record.metadata?.expiresAt || lifecycle.expiresAt;
+  return !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) >= new Date();
+}
+
 export function isMemoryLifecycleVisible(record) {
   const lifecycle = record.lifecycle || record.metadata?.lifecycle || {};
   if (record.superseded || record.metadata?.superseded || lifecycle.superseded) return false;
-  if (["archived", "superseded", "revoked", "stale"].includes(lifecycle.state)) return false;
+  if (["archived", "superseded", "revoked", "stale", "fleeting"].includes(lifecycle.state)) return false;
   const expiresAt = record.metadata?.expiresAt || lifecycle.expiresAt;
   return !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) >= new Date();
 }
@@ -325,22 +335,32 @@ export function applyMemoryLifecycleOperations(records, operations, getIdentityK
     if (!key) continue;
     const current = overlays.get(key) || {};
     let state = operation.patch?.lifecycle?.state || current.state || "active";
-    if ((operation.action === "pin" || operation.action === "review") && current.state !== "revoked") state = "active";
+    if ((operation.action === "pin" || operation.action === "review" || operation.action === "promote") && current.state !== "revoked") state = "active";
     if (operation.action === "supersede") state = "superseded";
     if (operation.action === "revoke") state = "revoked";
     if (operation.action === "archive") state = "archived";
+    const patchedKind = operation.patch?.kind ? normalizeMemoryKind(operation.patch.kind) : current.promotedKind;
     overlays.set(key, {
       ...current,
       state,
       reason: operation.reason || current.reason || "",
       reviewedAt: operation.action === "review" ? operation.ts : current.reviewedAt,
+      promotedAt: operation.action === "promote" ? operation.ts : current.promotedAt,
+      promotedBy: operation.action === "promote" ? (operation.source || "manual") : current.promotedBy,
+      ...(patchedKind ? { promotedKind: patchedKind } : {}),
       supersededBy: operation.refs?.supersededBy || current.supersededBy || []
     });
   }
   return records.map((record) => {
     const overlay = overlays.get(getIdentityKeys(record)[0]);
     const lifecycle = { ...(record.metadata?.lifecycle || {}), ...(overlay || {}), state: overlay?.state || record.metadata?.lifecycle?.state || "active" };
-    return { ...record, lifecycle, metadata: { ...(record.metadata || {}), lifecycle } };
+    const nextKind = overlay?.promotedKind || record.kind || record.metadata?.kind;
+    return {
+      ...record,
+      ...(nextKind ? { kind: nextKind } : {}),
+      lifecycle,
+      metadata: { ...(record.metadata || {}), ...(nextKind ? { kind: nextKind } : {}), lifecycle }
+    };
   });
 }
 
@@ -525,10 +545,15 @@ export function printMemorySearchResults(results, asJson = false) {
 }
 
 export function filterMemoryRecords(records, filters = {}) {
+  const wantedState = String(filters.state || "").trim().toLowerCase();
+  const includeFleeting = Boolean(filters.includeFleeting) || wantedState === "all";
   return records
-    // superseded 的排除由 `isMemoryLifecycleVisible` 统一负责（见其注释），
-    // 这里不要再补 `!record.superseded` —— 判据只留一处，免得再次走散。
-    .filter((record) => isMemoryLifecycleVisible(record))
+    // superseded / fleeting 的可见性由统一哨兵负责，避免判据走散。
+    .filter((record) => {
+      if (wantedState === "fleeting") return isMemoryFleeting(record);
+      if (includeFleeting) return isMemoryLifecycleVisible(record) || isMemoryFleeting(record);
+      return isMemoryLifecycleVisible(record);
+    })
     .filter((record) => filters.project ? record.project === normalizeMemoryProject(filters.project) : true)
     .filter((record) => matchesMemoryTags(record, filters.tags))
     .filter((record) => matchesMemoryRef(record, "thread", filters.thread))
@@ -729,7 +754,9 @@ export function parseMemoryFilters(argv) {
     thread: getOption(argv, "--thread") || "",
     taskId: getOption(argv, "--task") || getOption(argv, "--task-id") || "",
     workflowId: getOption(argv, "--workflow") || getOption(argv, "--workflow-id") || "",
-    radioId: getOption(argv, "--radio") || getOption(argv, "--radio-id") || ""
+    radioId: getOption(argv, "--radio") || getOption(argv, "--radio-id") || "",
+    state: String(getOption(argv, "--state") || "").trim().toLowerCase(),
+    includeFleeting: hasFlag(argv, "--include-fleeting")
   };
 }
 

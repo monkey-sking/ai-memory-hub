@@ -13,7 +13,8 @@ Commands:
   declare    Declare an agent's models and strengths, or list/remove declarations.
   models     Show or refresh the model catalog for each tool (pulled from the provider where supported).
   status     Show hub and tool status.
-  record     Append a local memory event.
+  record     Append a local memory event (pass --fleeting to stage in review inbox).
+  memory     Manage memory lifecycle, fleeting inbox (add|list|promote|discard), audit, hooks, and snapshots.
   capture    Auto-capture conversation turns from local AI tool transcripts, or recall/repair/schedule them.
   compact    Fold superseded entity events out of the tasks/projects/workflows logs (dry-run by default).
   dream      Run bounded incremental memory dreaming audit/consolidation (dry-run by default).

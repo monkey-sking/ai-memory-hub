@@ -14,11 +14,38 @@ import { DatabaseSync } from "node:sqlite";
 const INDEX_DB_NAME = "search-index.db";
 const SEARCH_SOURCE_FILES = [
   ["memories", "ledger.jsonl"],
+  ["memories", "operations.jsonl"],
   ["tasks", "tasks.jsonl"],
   ["radio", "messages.jsonl"],
   ["workflows", "workflows.jsonl"],
   ["prompts", "templates.jsonl"]
 ];
+
+function readLifecycleStateOverrides(memoryDir) {
+  const opPath = path.join(memoryDir, "memories", "operations.jsonl");
+  const states = new Map();
+  const kinds = new Map();
+  if (!fs.existsSync(opPath)) return { states, kinds };
+  const ops = [];
+  for (const line of fs.readFileSync(opPath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try { ops.push(JSON.parse(line)); } catch { /* skip */ }
+  }
+  ops.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
+  for (const op of ops) {
+    const rid = String(op?.target?.recordId || "").trim().toLowerCase();
+    if (!rid) continue;
+    const prev = states.get(rid) || "active";
+    let next = op.patch?.lifecycle?.state || prev;
+    if ((op.action === "pin" || op.action === "review" || op.action === "promote") && prev !== "revoked") next = "active";
+    if (op.action === "supersede") next = "superseded";
+    if (op.action === "revoke") next = "revoked";
+    if (op.action === "archive") next = "archived";
+    states.set(rid, next);
+    if (op.patch?.kind) kinds.set(rid, String(op.patch.kind));
+  }
+  return { states, kinds };
+}
 
 /**
  * Preprocess text for FTS5: add spaces between CJK characters
@@ -143,7 +170,8 @@ export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) 
     // Clear existing index
     db.exec("DELETE FROM search_index");
 
-    // Index memories/ledger
+    // Index memories/ledger (fleeting staged records go to entity_type='fleeting', formal memories to 'memory')
+    const { states: opStates, kinds: opKinds } = readLifecycleStateOverrides(memoryDir);
     const ledgerPath = path.join(memoryDir, "memories", "ledger.jsonl");
     if (fs.existsSync(ledgerPath)) {
       const lines = fs.readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean);
@@ -151,15 +179,30 @@ export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) 
         try {
           const record = JSON.parse(line);
           if (!record.id) continue;
+          const idKey = String(record.id).trim().toLowerCase();
+          const localKey = String(record.localEventId || "").trim().toLowerCase();
+          const effectiveState =
+            opStates.get(idKey) ||
+            (localKey ? opStates.get(localKey) : "") ||
+            record.lifecycle?.state ||
+            record.metadata?.lifecycle?.state ||
+            "active";
+          const effectiveKind =
+            opKinds.get(idKey) ||
+            (localKey ? opKinds.get(localKey) : "") ||
+            record.kind ||
+            record.metadata?.kind ||
+            "";
+          const entityType = effectiveState === "fleeting" ? "fleeting" : "memory";
           const content = tokenizeChinese(record.text || "");
           const title = tokenizeChinese(record.metadata?.title || "");
           const tags = Array.isArray(record.tags) ? record.tags.join(" ") : "";
           insertStmt.run(
-            "memory",
+            entityType,
             String(record.id),
             title,
             content,
-            String(record.kind || ""),
+            String(effectiveKind),
             String(record.project || ""),
             tokenizeChinese(tags),
             String(record.ts || "")

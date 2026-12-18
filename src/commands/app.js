@@ -911,6 +911,40 @@ export function appCommand(argv, deps) {
         broadcastDashboardUpdate("record");
         return sendJson(res, result);
       }
+      if (req.method === "GET" && url.pathname === "/api/memory/fleeting") {
+        const result = dashboardActions.listDashboardFleeting(config, {
+          project: url.searchParams.get("project") || "",
+          source: url.searchParams.get("source") || "",
+          limit: Number(url.searchParams.get("limit") || 30)
+        });
+        return sendJson(res, result);
+      }
+      if (req.method === "POST" && url.pathname === "/api/memory/fleeting/promote") {
+        const body = await readRequestJson(req);
+        if (!body.id || typeof body.id !== "string") {
+          return sendJson(res, { error: "id is required" }, 400);
+        }
+        try {
+          const result = dashboardActions.promoteDashboardFleeting(config, body);
+          broadcastDashboardUpdate("memory:fleeting:promote");
+          return sendJson(res, result);
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 404);
+        }
+      }
+      if (req.method === "POST" && url.pathname === "/api/memory/fleeting/discard") {
+        const body = await readRequestJson(req);
+        if (!body.id || typeof body.id !== "string") {
+          return sendJson(res, { error: "id is required" }, 400);
+        }
+        try {
+          const result = dashboardActions.discardDashboardFleeting(config, body);
+          broadcastDashboardUpdate("memory:fleeting:discard");
+          return sendJson(res, result);
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message || String(error) }, 404);
+        }
+      }
       if (req.method === "POST" && url.pathname === "/api/radio/send") {
         const body = await readRequestJson(req);
         if (!body.text || typeof body.text !== "string") {

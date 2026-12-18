@@ -1,5 +1,6 @@
 import { writeFileAtomic } from "../atomic-write.js";
 import { appendJsonl } from "../event-writer.js";
+import { createSearchDb, rebuildIndex } from "../fts5-search.js";
 import {
   createId,
   ensureDir,
@@ -9,6 +10,7 @@ import {
   positionalArgs,
 } from "../lib/cli.js";
 import { readEvents } from "../lib/io.js";
+import { isMemoryFleeting, normalizeMemoryKind, normalizeMemoryProject } from "../lib/memory-normalize.js";
 import { scanNativeMemorySources } from "../lib/native-memory-scan.js";
 import { auditMemories } from "../memory-audit.js";
 import { execSync } from "node:child_process";
@@ -133,7 +135,231 @@ export function memoryCommand(argv, deps) {
   if (subcommand === "audit") {
     return memoryAuditCommand(rest, deps);
   }
-  throw new Error("Usage: ai-memory-hub memory <search|snapshot|archive|audit|op|hook|version|native-scan> [options]");
+  if (subcommand === "fleeting") {
+    return memoryFleetingCommand(rest, deps);
+  }
+  throw new Error("Usage: ai-memory-hub memory <search|snapshot|archive|audit|fleeting|op|hook|version|native-scan> [options]");
+}
+
+function rebuildFtsQuiet(memoryDir) {
+  let db = null;
+  try {
+    db = createSearchDb(memoryDir);
+    rebuildIndex(db, memoryDir);
+  } catch { /* ignore if sqlite unavailable */ }
+  finally { if (db) try { db.close(); } catch {} }
+}
+
+export function listFleetingMemories(config, deps, { project = "", source = "", limit = 30 } = {}) {
+  deps.ensureHub(config.memoryDir);
+  const index = deps.buildMemoryIndex(deps.readLedger(config.memoryDir), config);
+  const seenKeys = new Set();
+  const items = [];
+
+  for (const record of index.records) {
+    if (!isMemoryFleeting(record)) continue;
+    for (const k of (deps.getMemoryIdentityKeys ? deps.getMemoryIdentityKeys(record) : [record.id, record.localEventId])) {
+      const tok = deps.normalizeSupersedeToken(k);
+      if (tok) seenKeys.add(tok);
+    }
+    items.push({
+      id: record.id || record.localEventId || "",
+      localEventId: record.localEventId || "",
+      ts: record.ts || "",
+      source: record.source || "unknown",
+      kind: record.kind || record.metadata?.kind || "note",
+      project: record.project || record.metadata?.project || "",
+      tags: record.tags || record.metadata?.tags || [],
+      text: record.text || "",
+      stagedAt: record.lifecycle?.stagedAt || record.metadata?.lifecycle?.stagedAt || record.ts || "",
+      stagedBy: record.lifecycle?.stagedBy || record.metadata?.lifecycle?.stagedBy || record.source || "",
+      synced: true
+    });
+  }
+
+  // Also surface unsynced fleeting events still sitting in inbox/events.jsonl
+  const inboxPath = path.join(config.memoryDir, "inbox", "events.jsonl");
+  for (const ev of readEvents(inboxPath)) {
+    const state = ev?.metadata?.lifecycle?.state || "";
+    if (state !== "fleeting") continue;
+    const tok = deps.normalizeSupersedeToken(ev.id);
+    if (tok && seenKeys.has(tok)) continue;
+    if (tok) seenKeys.add(tok);
+    items.push({
+      id: ev.id || "",
+      localEventId: ev.id || "",
+      ts: ev.ts || "",
+      source: ev.source || "unknown",
+      kind: ev.metadata?.kind || "note",
+      project: ev.metadata?.project || "",
+      tags: ev.metadata?.tags || [],
+      text: ev.text || "",
+      stagedAt: ev.metadata?.lifecycle?.stagedAt || ev.ts || "",
+      stagedBy: ev.metadata?.lifecycle?.stagedBy || ev.source || "",
+      synced: false
+    });
+  }
+
+  const normProj = project ? normalizeMemoryProject(project) : "";
+  const normSource = String(source || "").trim().toLowerCase();
+  const filtered = items
+    .filter((it) => (!normProj || normalizeMemoryProject(it.project) === normProj))
+    .filter((it) => (!normSource || String(it.source || "").toLowerCase() === normSource))
+    .sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+
+  const cap = Math.max(1, Math.min(200, Number(limit) || 30));
+  return { total: filtered.length, items: filtered.slice(0, cap) };
+}
+
+function resolveFleetingTarget(config, deps, recordId) {
+  const targetTok = deps.normalizeSupersedeToken(recordId);
+  if (!targetTok) throw new Error("record --id is required");
+
+  const findInLedger = () => {
+    const index = deps.buildMemoryIndex(deps.readLedger(config.memoryDir), config);
+    return index.records.find((rec) => {
+      const keys = deps.getMemoryIdentityKeys ? deps.getMemoryIdentityKeys(rec) : [rec.id, rec.localEventId];
+      return keys.some((k) => deps.normalizeSupersedeToken(k) === targetTok);
+    });
+  };
+
+  let target = findInLedger();
+  if (!target && typeof deps.syncIndexedEvents === "function") {
+    const inboxPath = path.join(config.memoryDir, "inbox", "events.jsonl");
+    const pendingMatch = readEvents(inboxPath).some((ev) => deps.normalizeSupersedeToken(ev.id) === targetTok);
+    if (pendingMatch) {
+      const origLog = console.log;
+      console.log = () => {};
+      try {
+        deps.syncIndexedEvents(config, false, false);
+      } finally {
+        console.log = origLog;
+      }
+      target = findInLedger();
+    }
+  }
+  return target || null;
+}
+
+export function promoteFleetingMemory(config, deps, { id, kind = "", reason = "fleeting-promoted", by = "manual" } = {}) {
+  deps.ensureHub(config.memoryDir);
+  return deps.withHubLock(config.memoryDir, "memory-fleeting-promote", () => {
+    const target = resolveFleetingTarget(config, deps, id);
+    if (!target) {
+      throw new Error(`Fleeting memory not found: ${id}`);
+    }
+    const currentState = target.lifecycle?.state || target.metadata?.lifecycle?.state || "active";
+    if (currentState === "revoked") {
+      throw new Error(`Cannot promote revoked memory: ${id}`);
+    }
+    const operationsFile = path.join(config.memoryDir, "memories", "operations.jsonl");
+    ensureDir(path.dirname(operationsFile));
+    const cleanKind = kind ? normalizeMemoryKind(kind) : "";
+    const operation = {
+      id: createId(`promote:${target.id}:${Date.now()}`),
+      ts: new Date().toISOString(),
+      source: by || "manual",
+      action: "promote",
+      target: { recordId: target.id || target.localEventId || id },
+      reason: reason || "fleeting-promoted",
+      patch: {
+        lifecycle: { state: "active" },
+        ...(cleanKind ? { kind: cleanKind } : {})
+      }
+    };
+    appendJsonl(operationsFile, operation);
+    deps.rebuildMemoryOutputs(config, deps.readLedger(config.memoryDir));
+    rebuildFtsQuiet(config.memoryDir);
+    return { ok: true, id: target.id, localEventId: target.localEventId || "", previousState: currentState, state: "active", kind: cleanKind || target.kind, operation };
+  }, config.sync.lockStaleMs);
+}
+
+export function discardFleetingMemory(config, deps, { id, reason = "fleeting-discarded", by = "manual" } = {}) {
+  deps.ensureHub(config.memoryDir);
+  return deps.withHubLock(config.memoryDir, "memory-fleeting-discard", () => {
+    const target = resolveFleetingTarget(config, deps, id);
+    if (!target) {
+      throw new Error(`Fleeting memory not found: ${id}`);
+    }
+    const operationsFile = path.join(config.memoryDir, "memories", "operations.jsonl");
+    ensureDir(path.dirname(operationsFile));
+    const operation = {
+      id: createId(`discard:${target.id}:${Date.now()}`),
+      ts: new Date().toISOString(),
+      source: by || "manual",
+      action: "archive",
+      target: { recordId: target.id || target.localEventId || id },
+      reason: reason || "fleeting-discarded",
+      patch: { lifecycle: { state: "archived" } }
+    };
+    appendJsonl(operationsFile, operation);
+    deps.rebuildMemoryOutputs(config, deps.readLedger(config.memoryDir));
+    rebuildFtsQuiet(config.memoryDir);
+    return { ok: true, id: target.id, localEventId: target.localEventId || "", state: "archived", operation };
+  }, config.sync.lockStaleMs);
+}
+
+export function memoryFleetingCommand(argv, deps) {
+  const action = argv[0] || "list";
+  const rest = argv.slice(1);
+  const config = deps.loadConfig();
+
+  if (action === "add") {
+    if (typeof deps.recordCommand !== "function") {
+      throw new Error("recordCommand dependency unavailable");
+    }
+    const nextArgs = hasFlag(rest, "--fleeting") ? rest : [...rest, "--fleeting"];
+    return deps.recordCommand(nextArgs);
+  }
+
+  if (action === "list") {
+    const project = getOption(rest, "--project") || "";
+    const source = getOption(rest, "--source") || "";
+    const limit = getOption(rest, "--limit") ? parsePositiveIntegerOption(getOption(rest, "--limit"), "--limit") : 30;
+    const asJson = hasFlag(rest, "--json");
+    const result = listFleetingMemories(config, deps, { project, source, limit });
+    if (asJson) {
+      console.log(JSON.stringify(result.items, null, 2));
+      return result;
+    }
+    if (result.items.length === 0) {
+      console.log("No pending fleeting memories.");
+      return result;
+    }
+    for (const item of result.items) {
+      const proj = item.project ? `project=${item.project} ` : "";
+      const syncTag = item.synced ? "" : "[unsynced] ";
+      console.log(`[fleeting] ${item.id} ${syncTag}${item.source}/${item.kind} ${proj}${item.text}`);
+    }
+    return result;
+  }
+
+  if (action === "promote") {
+    const id = getOption(rest, "--id") || positionalArgs(rest)[0] || "";
+    if (!id) throw new Error("Usage: ai-memory-hub memory fleeting promote --id <record-id> [--kind <kind>] [--reason <text>] [--by <actor>]");
+    const result = promoteFleetingMemory(config, deps, {
+      id,
+      kind: getOption(rest, "--kind") || "",
+      reason: getOption(rest, "--reason") || "fleeting-promoted",
+      by: getOption(rest, "--by") || "manual"
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return result;
+  }
+
+  if (action === "discard") {
+    const id = getOption(rest, "--id") || positionalArgs(rest)[0] || "";
+    if (!id) throw new Error("Usage: ai-memory-hub memory fleeting discard --id <record-id> [--reason <text>] [--by <actor>]");
+    const result = discardFleetingMemory(config, deps, {
+      id,
+      reason: getOption(rest, "--reason") || "fleeting-discarded",
+      by: getOption(rest, "--by") || "manual"
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return result;
+  }
+
+  throw new Error("Usage: ai-memory-hub memory fleeting <add|list|promote|discard> [options]");
 }
 
 export function memoryNativeScanCommand(argv, deps) {
@@ -219,7 +445,7 @@ export function memoryOperationCommand(argv, deps) {
   const lifecycleAction = String(getOption(argv, "--action") || "").trim().toLowerCase();
   const record = getOption(argv, "--record") || "";
   const reason = getOption(argv, "--reason") || "";
-  if (!["annotate", "archive", "pin", "revoke", "review", "supersede"].includes(lifecycleAction)) throw new Error("Unsupported memory lifecycle action");
+  if (!["annotate", "archive", "pin", "promote", "revoke", "review", "supersede"].includes(lifecycleAction)) throw new Error("Unsupported memory lifecycle action");
   if (!record || !reason) throw new Error("memory op create requires --record and --reason");
   const supersededBy = getOption(argv, "--superseded-by") || "";
   if (lifecycleAction === "supersede" && !supersededBy) throw new Error("supersede requires --superseded-by");

@@ -44,7 +44,7 @@ export function createDashboardMemoryApi(deps) {
 
   function isDashboardMemoryVisible(record) {
     const state = record.lifecycle?.state || record.metadata?.lifecycle?.state || "active";
-    if (["archived", "superseded", "revoked", "stale"].includes(state)) return false;
+    if (["archived", "superseded", "revoked", "stale", "fleeting"].includes(state)) return false;
     const expiresAt = record.metadata?.expiresAt || record.lifecycle?.expiresAt;
     return !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || new Date(expiresAt) >= new Date();
   }

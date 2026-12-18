@@ -37,7 +37,7 @@ import { appendJsonl } from "../event-writer.js";
 import { createSearchDb, rebuildIndexDetailed, tokenizeChinese } from "../fts5-search.js";
 import { recordMemoryRelations } from "../relations.js";
 import { countBackupDirs } from "./backup.js";
-import { countJsonlFiles, createId, getOption, positionalArgs, readJson, writeJson } from "./cli.js";
+import { countJsonlFiles, createId, getOption, hasFlag, positionalArgs, readJson, writeJson } from "./cli.js";
 import { loadConfig, resolveMemoryDir } from "./config.js";
 import { buildDaemonStatus } from "./daemon-state.js";
 import { isRelayRetryDue, isRelayRetryRunnable } from "./dispatch-retry.js";
@@ -402,13 +402,15 @@ function runRunnerProbe(tool, runner, args = [], input = "", timeoutMs = 5000) {
 export function recordCommand(argv) {
   const text = positionalArgs(argv).join(" ").trim();
   if (!text) {
-    throw new Error("Usage: ai-memory-hub record <text> [--source tool] [--kind preference] [--project name] [--skills id1,id2] [--task task-id] [--workflow workflow-id] [--tags a,b] [--ttl days] [--priority high|normal|low]");
+    throw new Error("Usage: ai-memory-hub record <text> [--source tool] [--kind preference] [--project name] [--skills id1,id2] [--task task-id] [--workflow workflow-id] [--tags a,b] [--ttl days] [--priority high|normal|low] [--fleeting]");
   }
 
   const config = loadConfig();
   ensureHub(config.memoryDir);
   const source = getOption(argv, "--source") || "manual";
   const kind = normalizeMemoryKind(getOption(argv, "--kind") || "note");
+  const rawState = String(getOption(argv, "--state") || "").trim().toLowerCase();
+  const isFleeting = hasFlag(argv, "--fleeting") || hasFlag(argv, "--staging") || rawState === "fleeting";
   // OPC v1.1 P1: memory decay support
   const ttlDays = getOption(argv, "--ttl") || "";
   const priority = getOption(argv, "--priority") || "normal";
@@ -417,6 +419,7 @@ export function recordCommand(argv) {
   const ttlDate = ttlDays ? new Date(Date.now() + parseInt(ttlDays, 10) * 86400000).toISOString() : "";
   const taskIds = parseListOption(getOption(argv, "--task"));
   const workflowIds = parseListOption(getOption(argv, "--workflow"));
+  const nowIso = new Date().toISOString();
   const metadata = normalizeMemoryMetadata({
     kind,
     project: getOption(argv, "--project") || "",
@@ -427,7 +430,8 @@ export function recordCommand(argv) {
     },
     tags: parseListOption(getOption(argv, "--tags")),
     scope: getOption(argv, "--scope") || "",
-    confidence: getOption(argv, "--confidence") || ""
+    confidence: getOption(argv, "--confidence") || "",
+    ...(isFleeting ? { lifecycle: { state: "fleeting", stagedAt: nowIso, stagedBy: source } } : {})
   });
   // Add decay fields
   metadata.priority = ["high", "normal", "low"].includes(priority) ? priority : "normal";
@@ -435,7 +439,7 @@ export function recordCommand(argv) {
 
   const event = {
     id: createId(text),
-    ts: new Date().toISOString(),
+    ts: nowIso,
     device: os.hostname(),
     source,
     text,
@@ -446,19 +450,20 @@ export function recordCommand(argv) {
   appendJsonl(path.join(config.memoryDir, "inbox", "events.jsonl"), event);
   const relations = recordMemoryRelations(config.memoryDir, event);
 
-  // Incrementally update FTS5 search index
+  // Incrementally update FTS5 search index (fleeting records go into 'fleeting' lane, isolated from formal 'memory')
   let db = null;
   try {
     db = createSearchDb(config.memoryDir);
     const content = tokenizeChinese(text);
     const tags = Array.isArray(metadata.tags) ? metadata.tags.join(" ") : "";
     const project = metadata.project || "";
+    const entityType = isFleeting ? "fleeting" : "memory";
     db.prepare(`INSERT INTO search_index (entity_type, entity_id, title, content, kind, project, tags, ts)
-      VALUES ('memory', ?, '', ?, ?, ?, ?, ?)`).run(event.id, content, kind, project, tokenizeChinese(tags), event.ts);
+      VALUES (?, ?, '', ?, ?, ?, ?, ?)`).run(entityType, event.id, content, kind, project, tokenizeChinese(tags), event.ts);
   } catch { /* index not yet built or unavailable */ }
   finally { if (db) try { db.close(); } catch {} }
 
-  console.log(`Recorded memory event: ${event.id}`);
+  console.log(`Recorded memory event: ${event.id}${isFleeting ? " [fleeting]" : ""}`);
   return { event, relations };
 }
 

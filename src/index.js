@@ -95,8 +95,8 @@ import { dispatchCommand } from "./commands/dispatch.js";
 const dispatchCommandDeps = { appendRelayStatus, buildRecentRelayStatusView, buildTaskDispatchText, buildWorkflowDispatchText, ensureHub, executeDispatch, executeDispatchRetry, findLatestRelayStatusEntry, getDispatchThreadKey, loadConfig, normalizeDispatchRetryLimit, normalizeToolName, parseProgressPercent, readDispatchLog, readDispatchRuns, readRelayStatus, rebuildDispatchJobFromRelay, resolveRelayRelatedObjects, resolveRelaySourceObject, resolveRelayThreadKeys, updateDispatchSourceState, withHubLock };
 import { workflowCommand } from "./commands/workflow.js";
 const workflowCommandDeps = { assertWorkflowStatus, autoCreateWorkflowNodes, createRadioMessage, createTaskNote, createWorkflow, ensureHub, loadConfig, notifyWorkflowRoles, spawnWorkflowTasks, updateWorkflow, withHubLock };
-import { memoryCommand } from "./commands/memory.js";
-const memoryCommandDeps = { buildMemoryIndex, ensureHub, isMemoryLifecycleVisible, loadConfig, normalizeMemoryMetadata, normalizeSupersedeToken, readLedger, rebuildMemoryOutputs, runAutomaticBackupStrategy, searchCommand, searchCommandDeps, snapshotCommand, withHubLock };
+import { discardFleetingMemory, listFleetingMemories, memoryCommand, promoteFleetingMemory } from "./commands/memory.js";
+const memoryCommandDeps = { buildMemoryIndex, ensureHub, getMemoryIdentityKeys, isMemoryLifecycleVisible, loadConfig, normalizeMemoryMetadata, normalizeSupersedeToken, readLedger, rebuildMemoryOutputs, recordCommand, runAutomaticBackupStrategy, searchCommand, searchCommandDeps, snapshotCommand, syncIndexedEvents, withHubLock };
 import { sqliteCommand } from "./commands/sqlite.js";
 import { ensureDir, readJson, readJsonSafe, writeJson, createId, getOption, hasOption, hasFlag, parsePositiveIntegerOption, positionalArgs, countJsonlFiles, isPlainObject, hasOwnField } from "./lib/cli.js";
 import { readEvents, parseJsonlLine, countJsonlLines, readToolDeclarations, readModelsCache, writeModelsCache, readRadioCursor, writeRadioCursor, readAgents, readRoles, readTeams, readClaudeSessionState, readDispatchLog, readDispatchRuns, appendDispatchRunRecord, appendDispatchLog, readRelayStatus, resolveGitConflictsInFile, writeLedger, readApprovalGates, appendApprovalGateEvent, readPolicyRules, readSessions, readUnreadReceipts, appendUnreadReceipt, writeSessions, writeRpcRequest, readRpcRequest, writeRpcResult, readRpcResult, writeNotification, readNotifications, writeContextPack, readContextPack, readDispatchQueue, writeDispatchQueueEntry, readMemoryLifecycleOperations, archiveInbox, writeInboxEvents, readBackupManifest, readLockFile, readLockEvents, appendLockEvent, readEventsWithLocations, readAgentById, readRoleById, readTeamById, resolveRelayThreadKeys, findLatestRelayStatusEntry, readLatestDispatchRunByThread, readLatestRelayStatusByThread, readLatestRelayStatusBySource, updateSession, getActiveSessions, getPendingNotifications, getQueuedEntries, getRunningEntries, getFailedEntries, buildRunnerArgs, writeClaudeSessionState, countRecentRelayOscillation, writeAgent, writeRole, writeTeam, createDispatchRunId, removePolicyRule, updateNotificationStatus, updateDispatchQueueEntry, releaseLock, describeLock, waitForRpcResult, touchAgentStatus, parseRunnerOutput, isLockStale, removeToolDeclaration, writeToolDeclaration, acquireLock, readToolDeclarationByTool, withHubLock, resolveCredentialEnvironment, isRadioTargetingClosedSession, buildRecentRelayStatusView } from "./lib/io.js";
@@ -451,6 +451,9 @@ const dashboardActions = createDashboardActionsApi({
   invalidateToolDetectionCache,
   materializeEntityProjection,
   pullCommand,
+  listFleetingAction: (config, opts) => listFleetingMemories(config, memoryCommandDeps, opts),
+  promoteFleetingAction: (config, body) => promoteFleetingMemory(config, memoryCommandDeps, body),
+  discardFleetingAction: (config, body) => discardFleetingMemory(config, memoryCommandDeps, body),
   radioPromoteCommand: (...args) => radioPromoteCommand(...args, radioCommandDeps),
   readEntityEvents,
   readTasks,

@@ -63,7 +63,8 @@ export function searchCommand(argv, deps) {
       const stats = getIndexStats(db);
       if (stats.total > 0) {
         warnIfIndexBehind(stats, config, deps);
-        const rawResults = searchIndex(db, query, { limit, entityType });
+        const ftsEntityType = entityType || (filters.state === "fleeting" ? "fleeting" : "");
+        const rawResults = searchIndex(db, query, { limit: Math.max(limit * 2, limit), entityType: ftsEntityType });
         const ledger = deps.readLedger(config.memoryDir);
         // 过滤器与可见性都必须在这条路径上生效 —— FTS5 是**默认**分支，
         // 而 `filters` 原本只传给 legacy 分支，等于 `--project/--thread/--tags`
@@ -82,11 +83,11 @@ export function searchCommand(argv, deps) {
         // FTS5 返回的是**索引行**（entityId/score/content），不是记忆记录。
         // 必须映射回账本记录再渲染，否则 `--thread/--task/--workflow/--radio` 的 ref
         // 不会出现在输出里（看着像过滤器失效），`--json` 出来的形状也与 legacy
-        // 分支不一致。非 memory 命中（task 等）legacy 分支本就不支持，原样保留。
+        // 分支不一致。非 memory/fleeting 命中（task 等）legacy 分支本就不支持，原样保留。
         const results = [];
         const memoryHits = [];
         for (const item of rawResults) {
-          if (item.entityType !== "memory") {
+          if (item.entityType !== "memory" && item.entityType !== "fleeting") {
             results.push(item);
             continue;
           }
@@ -95,6 +96,7 @@ export function searchCommand(argv, deps) {
           // 保留 FTS5 的排序与得分，其余字段用账本记录，渲染即与 legacy 分支一致。
           memoryHits.push({ ...record, score: item.score });
           results.push({ ...record, score: item.score });
+          if (results.length >= limit) break;
         }
         db.close();
 

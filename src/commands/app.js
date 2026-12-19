@@ -38,7 +38,7 @@ import { doctorSkillProjections, syncSkillProjections } from "../shared-skill-ma
 import { readSkillPackManifest } from "../shared-skill-pack.js";
 import { disableProjectSkill, getSkillLifecycleState, loadProjectSkillManifest, selectProjectSkillVersion, selectProjectSkills, setProjectSkill } from "../shared-skill-project.js";
 import { aggregateSkillSources, defaultSkillRoots, scanSkillRoots } from "../shared-skill-scan.js";
-import { withPreparedSkillSource } from "../shared-skill-sources.js";
+import { SkillSourceValidationError, withPreparedSkillSource } from "../shared-skill-sources.js";
 import { importSharedPack, importSharedSkill, listSharedSkillPackages } from "../shared-skills.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { createSearchDb, getIndexStats, querySearchIndex } from "../fts5-search.js";
@@ -219,14 +219,31 @@ export function appCommand(argv, deps) {
         return sendJson(res, { skills, groups: aggregateSkillSources(skills) });
       }
       if (req.method === "POST" && url.pathname === "/api/skills/install") {
+        const originHeader = req.headers.origin;
+        if (originHeader !== undefined && !isTrustedLocalOrigin(originHeader, host)) {
+          return sendJson(res, { error: "Untrusted Origin header" }, 403);
+        }
+        const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+        if (contentType !== "application/json") {
+          return sendJson(res, { error: "Content-Type must be application/json" }, 415);
+        }
         const body = await readRequestJson(req);
         if ((!body.path || typeof body.path !== "string") && (!body.source || typeof body.source !== "string")) return sendJson(res, { error: "path or source is required" }, 400);
-        const imported = await withPreparedSkillSource(config.memoryDir, body.source || body.path, { ref: body.ref || "" }, async (prepared) => {
-          const pack = await readSkillPackManifest(prepared.path);
-          return pack
-            ? importSharedPack(config.memoryDir, prepared.path, { source: prepared.source })
-            : importSharedSkill(config.memoryDir, prepared.path, { id: body.id, version: body.version || "1.0.0", source: prepared.source });
-        });
+        if (body.ref !== undefined && typeof body.ref !== "string") return sendJson(res, { error: "ref must be a string" }, 400);
+        let imported;
+        try {
+          imported = await withPreparedSkillSource(config.memoryDir, body.source || body.path, { ref: body.ref || "" }, async (prepared) => {
+            const pack = await readSkillPackManifest(prepared.path);
+            return pack
+              ? importSharedPack(config.memoryDir, prepared.path, { source: prepared.source })
+              : importSharedSkill(config.memoryDir, prepared.path, { id: body.id, version: body.version || "1.0.0", source: prepared.source });
+          });
+        } catch (error) {
+          if (error instanceof SkillSourceValidationError || error?.code === "INVALID_SKILL_SOURCE") {
+            return sendJson(res, { error: error.message }, 400);
+          }
+          throw error;
+        }
         let manifest = null;
         let synced = [];
         if (body.project) {
@@ -1165,4 +1182,19 @@ export function appCommand(argv, deps) {
     const bound = getBoundAddress();
     console.log(`AI Memory Hub app: http://${host}:${bound.port}`);
   });
+}
+
+function isTrustedLocalOrigin(originHeader, serverHost) {
+  let parsed;
+  try {
+    parsed = new URL(String(originHeader));
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const normalizedHost = String(serverHost || "").toLowerCase();
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || (normalizedHost !== "" && hostname === normalizedHost);
 }

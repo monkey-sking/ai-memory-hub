@@ -49,6 +49,29 @@ test("daemon lock refuses to treat a malformed lock as stale", async () => {
   } finally { await fs.rm(memoryDir, { recursive: true, force: true }); }
 });
 
+test("daemon lock reaps an aged malformed lock after the grace period", async () => {
+  const memoryDir = await fs.mkdtemp(path.join(os.tmpdir(), "amh-daemon-lock-"));
+  try {
+    const stateDir = path.join(memoryDir, "state");
+    const lockPath = path.join(stateDir, "daemon.lock");
+    await fs.mkdir(stateDir, { recursive: true });
+    await fs.writeFile(lockPath, "{\"pid\":");
+    const oldTime = new Date(Date.now() - 10_000);
+    await fs.utimes(lockPath, oldTime, oldTime);
+
+    const result = acquireDaemonLock(memoryDir, { pid: 202, isProcessAlive: () => false });
+    assert.equal(result.acquired, true);
+    assert.equal(result.pid, 202);
+    const onDisk = JSON.parse(await fs.readFile(lockPath, "utf8"));
+    assert.equal(onDisk.pid, 202);
+    assert.equal(onDisk.token, result.token);
+
+    const files = await fs.readdir(stateDir);
+    assert.equal(files.some((name) => name.endsWith(".tmp")), false);
+    releaseDaemonLock(result, { pid: 202 });
+  } finally { await fs.rm(memoryDir, { recursive: true, force: true }); }
+});
+
 test("old owner cannot release a replacement lock with the same pid", async () => {
   const memoryDir = await fs.mkdtemp(path.join(os.tmpdir(), "amh-daemon-lock-"));
   try {

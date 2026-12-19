@@ -35,7 +35,7 @@ import { createTaskNote } from "./entity-index.js";
 import { getToolRunner } from "./runner-core.js";
 import { resolveAgentTarget } from "../agent-wake.js";
 import { writeFileAtomic } from "../atomic-write.js";
-import { appendApprovalGateEvent, appendDispatchLog, countRecentRelayOscillation, readApprovalGates, readDispatchLog, readLatestRelayStatusBySource, readToolDeclarationByTool } from "./io.js";
+import { appendApprovalGateEvent, appendDispatchLog, countRecentRelayOscillation, readApprovalGates, readDispatchLog, readLatestRelayStatusBySource, readToolDeclarationByTool, withHubLock } from "./io.js";
 
 const RESEARCH_REPORTS_DIR = "research-reports";
 // Oscillation: N consecutive failed attempts with an identical (exitCode, error)
@@ -215,34 +215,118 @@ export async function executeDispatch(memoryDir, {
   worktreeRoot = "",
   concurrency = 1
 }) {
-  const jobs = buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipeDependencies });
-  const results = [];
-  const relayState = readLatestRelayStatusBySource(memoryDir);
-  const preparedJobs = [];
-  for (const job of jobs) {
-    const prepared = prepareDispatchJobForRun(memoryDir, job, relayState, { model, run, isolateWorktree, worktreeRoot });
-    if (prepared.skip) {
-      results.push(prepared.skip);
-    } else {
-      preparedJobs.push(prepared);
+  const claimPhase = () => {
+    const jobs = buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipeDependencies });
+    const skipped = [];
+    const relayState = readLatestRelayStatusBySource(memoryDir);
+    const prepared = [];
+    for (const job of jobs) {
+      const item = prepareDispatchJobForRun(memoryDir, job, relayState, { model, run, isolateWorktree, worktreeRoot });
+      if (item.skip) {
+        skipped.push(item.skip);
+      } else {
+        prepared.push(item);
+      }
     }
-  }
+    return { skipped, prepared };
+  };
+
+  const { skipped: results, prepared: preparedJobs } = run
+    ? withHubLock(memoryDir, "dispatch-claim", claimPhase)
+    : claimPhase();
+
   if (preparedJobs.length === 0) return results;
   if (concurrency <= 1) {
-    // Sequential path — identical to pre-refactor behavior
+    // Sequential path — lock released during runner execution, re-acquired to persist outcomes
     for (const { job, runner, attempt, maxRetries, options } of preparedJobs) {
       const result = runDispatchJob(memoryDir, job, runner, options);
-      results.push(processDispatchJobResult(memoryDir, job, result, { attempt, maxRetries }));
+      results.push(withHubLock(memoryDir, "dispatch-outcome", () => (
+        processDispatchJobResult(memoryDir, job, result, { attempt, maxRetries })
+      )));
     }
   } else {
-    // Concurrent path — bounded pool with live status
+    // Concurrent path — bounded pool with live status, lock released while runners execute
     const poolResults = await runDispatchPool(memoryDir, preparedJobs.map((p) => ({ job: p.job, runner: p.runner, options: p.options })), { concurrency });
     for (let i = 0; i < preparedJobs.length; i++) {
       const { job, attempt, maxRetries } = preparedJobs[i];
-      results.push(processDispatchJobResult(memoryDir, job, poolResults[i], { attempt, maxRetries }));
+      results.push(withHubLock(memoryDir, "dispatch-outcome", () => (
+        processDispatchJobResult(memoryDir, job, poolResults[i], { attempt, maxRetries })
+      )));
     }
   }
   return results;
+}
+
+function persistDispatchRetryOutcome(memoryDir, job, result, maxRetries) {
+  if (result.exitCode === 0) {
+    appendRelayStatus(memoryDir, job, {
+      state: "acked",
+      attempt: job.attempt,
+      maxRetries,
+      exitCode: 0,
+      lastError: "",
+      sessionId: result.sessionId || "",
+      ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
+      nextRetryAt: "",
+      worktree: result.worktree || null
+    });
+    updateDispatchSourceState(memoryDir, job, {
+      deliveryState: "acked",
+      dispatchId: job.id,
+      threadKey: getDispatchThreadKey(job),
+      attempt: job.attempt,
+      maxRetries,
+      nextRetryAt: "",
+      sessionId: result.sessionId || "",
+      lastError: "",
+      worktree: result.worktree || null
+    });
+  }
+  const finalState = result.exitCode === 0
+    ? "completed"
+    : getRelayFailureState(job.attempt, maxRetries);
+  const nextRetryAt = result.exitCode === 0 ? "" : computeNextRetryAt(job.attempt, maxRetries);
+  const lastError = result.exitCode === 0 ? "" : (result.error || result.stderr || "");
+  appendRelayStatus(memoryDir, job, {
+    state: finalState,
+    attempt: job.attempt,
+    maxRetries,
+    exitCode: result.exitCode,
+    lastError,
+    sessionId: result.sessionId || "",
+    ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
+    nextRetryAt,
+    worktree: result.worktree || null
+  });
+  updateDispatchSourceState(memoryDir, job, {
+    deliveryState: finalState,
+    dispatchId: job.id,
+    threadKey: getDispatchThreadKey(job),
+    attempt: job.attempt,
+    maxRetries,
+    nextRetryAt,
+    sessionId: result.sessionId || "",
+    lastError,
+    worktree: result.worktree || null
+  });
+  const responseMessage = appendDispatchResponseMessage(memoryDir, job, { ...result, relayState: finalState });
+  const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: finalState });
+  const enrichedResult = {
+    ...result,
+    retry: true,
+    relayState: finalState,
+    attempt: job.attempt,
+    maxRetries,
+    nextRetryAt,
+    responseRadioId: responseMessage?.id || "",
+    statusRadioId: statusMessage?.id || ""
+  };
+  appendDispatchLog(memoryDir, enrichedResult);
+  applyDispatchOutcome(memoryDir, job, enrichedResult, finalState, {
+    responseMessage,
+    statusMessage
+  });
+  return enrichedResult;
 }
 
 export function executeDispatchRetry(memoryDir, {
@@ -255,224 +339,172 @@ export function executeDispatchRetry(memoryDir, {
   isolateWorktree = false,
   worktreeRoot = ""
 }) {
-  const timeoutResults = run
-    ? markTimedOutRelayStatuses(memoryDir, { to, project })
-    : [];
-  const relayState = readLatestRelayStatusBySource(memoryDir);
-  const jobs = buildRetryDispatchJobs(memoryDir, relayState, { to, project, limit, respectRecipeDependencies });
-  const results = [...timeoutResults];
-  for (const job of jobs) {
-    if (model) {
-      job.model = model;
-      const declared = readToolDeclarationByTool(memoryDir, job.tool)?.models || [];
-      const discovered = readDiscoveredModels(memoryDir, job.tool);
-      const knownModels = [...new Set([...declared, ...discovered])];
-      if (knownModels.length > 0 && !knownModels.includes(model) && !knownModels.some((known) => known.endsWith(`/${model}`) || known.endsWith(`:${model}`))) {
-        job.modelNote = `Requested model "${model}" is not in ${job.tool}'s declared/discovered list. Available: ${knownModels.length} model(s). Use "ai-memory-hub models --to ${job.tool} --refresh" to refresh from the provider.`;
-      }
-    }
-    const runner = getToolRunner(job.tool);
-    const maxRetries = getDispatchJobMaxRetries(job, job.maxRetries);
-    if (!runner.available) {
-      const result = {
-        ...job,
-        runnable: false,
-        reason: runner.reason
-      };
-      if (run && !runner.sharedStateOnly) {
-        const state = getRelayFailureState(job.attempt, maxRetries);
-        appendRelayStatus(memoryDir, job, {
-          state,
-          attempt: job.attempt,
-          maxRetries,
-          exitCode: null,
-          lastError: runner.reason,
-          sessionId: "",
-          ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-          nextRetryAt: computeNextRetryAt(job.attempt, maxRetries)
-        });
-        updateDispatchSourceState(memoryDir, job, {
-          deliveryState: state,
-          dispatchId: job.id,
-          threadKey: getDispatchThreadKey(job),
-          attempt: job.attempt,
-          maxRetries,
-          nextRetryAt: computeNextRetryAt(job.attempt, maxRetries),
-          sessionId: "",
-          lastError: runner.reason
-        });
-        const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: state });
-        appendDispatchLog(memoryDir, result);
-        applyDispatchOutcome(memoryDir, job, { ...result, statusRadioId: statusMessage?.id || "" }, state, {
-          statusMessage
-        });
-      }
-      results.push(result);
-      continue;
-    }
-    if (!run) {
-      results.push({
-        ...job,
-        runnable: true,
-        dryRun: true,
-        command: runner.preview,
-        relayState: "retrying"
-      });
-      continue;
-    }
+  const claimPhase = () => {
+    const timeoutResults = run
+      ? markTimedOutRelayStatuses(memoryDir, { to, project })
+      : [];
+    const relayState = readLatestRelayStatusBySource(memoryDir);
+    const jobs = buildRetryDispatchJobs(memoryDir, relayState, { to, project, limit, respectRecipeDependencies });
+    const skipped = [...timeoutResults];
+    const prepared = [];
 
-    // Phase 2: Check approval gate before retry
-    if (job.gateId) {
-      const gates = readApprovalGates(memoryDir, { });
-      const gate = gates.find((g) => g.gateId === job.gateId);
-      if (gate) {
-        if (gate.status === "rejected") {
-          // Gate rejected → permanent failure
-          const result = {
-            ...job,
-            runnable: false,
-            reason: `Approval gate rejected: ${gate.decisionNote || gate.reason}`,
-            exitCode: 403,
-            error: `Gate ${gate.gateId} rejected by ${gate.reviewer}: ${gate.decisionNote || gate.reason}`
-          };
-          if (run) {
-            appendRelayStatus(memoryDir, job, {
-              state: "failed-permanent",
-              attempt: job.attempt,
-              maxRetries,
+    for (const job of jobs) {
+      if (model) {
+        job.model = model;
+        const declared = readToolDeclarationByTool(memoryDir, job.tool)?.models || [];
+        const discovered = readDiscoveredModels(memoryDir, job.tool);
+        const knownModels = [...new Set([...declared, ...discovered])];
+        if (knownModels.length > 0 && !knownModels.includes(model) && !knownModels.some((known) => known.endsWith(`/${model}`) || known.endsWith(`:${model}`))) {
+          job.modelNote = `Requested model "${model}" is not in ${job.tool}'s declared/discovered list. Available: ${knownModels.length} model(s). Use "ai-memory-hub models --to ${job.tool} --refresh" to refresh from the provider.`;
+        }
+      }
+      const runner = getToolRunner(job.tool);
+      const maxRetries = getDispatchJobMaxRetries(job, job.maxRetries);
+      if (!runner.available) {
+        const result = {
+          ...job,
+          runnable: false,
+          reason: runner.reason
+        };
+        if (run && !runner.sharedStateOnly) {
+          const state = getRelayFailureState(job.attempt, maxRetries);
+          appendRelayStatus(memoryDir, job, {
+            state,
+            attempt: job.attempt,
+            maxRetries,
+            exitCode: null,
+            lastError: runner.reason,
+            sessionId: "",
+            ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
+            nextRetryAt: computeNextRetryAt(job.attempt, maxRetries)
+          });
+          updateDispatchSourceState(memoryDir, job, {
+            deliveryState: state,
+            dispatchId: job.id,
+            threadKey: getDispatchThreadKey(job),
+            attempt: job.attempt,
+            maxRetries,
+            nextRetryAt: computeNextRetryAt(job.attempt, maxRetries),
+            sessionId: "",
+            lastError: runner.reason
+          });
+          const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: state });
+          appendDispatchLog(memoryDir, result);
+          applyDispatchOutcome(memoryDir, job, { ...result, statusRadioId: statusMessage?.id || "" }, state, {
+            statusMessage
+          });
+        }
+        skipped.push(result);
+        continue;
+      }
+      if (!run) {
+        skipped.push({
+          ...job,
+          runnable: true,
+          dryRun: true,
+          command: runner.preview,
+          relayState: "retrying"
+        });
+        continue;
+      }
+
+      // Phase 2: Check approval gate before retry
+      if (job.gateId) {
+        const gates = readApprovalGates(memoryDir, { });
+        const gate = gates.find((g) => g.gateId === job.gateId);
+        if (gate) {
+          if (gate.status === "rejected") {
+            // Gate rejected → permanent failure
+            const result = {
+              ...job,
+              runnable: false,
+              reason: `Approval gate rejected: ${gate.decisionNote || gate.reason}`,
               exitCode: 403,
-              lastError: result.error,
-              sessionId: "",
-              ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-              gateId: job.gateId
-            });
-            updateDispatchSourceState(memoryDir, job, {
-              deliveryState: "failed-permanent",
-              dispatchId: job.id,
-              threadKey: getDispatchThreadKey(job),
-              attempt: job.attempt,
-              maxRetries,
-              nextRetryAt: "",
-              sessionId: "",
-              lastError: result.error,
-              gateId: job.gateId
-            });
-            const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: "failed-permanent" });
-            appendDispatchLog(memoryDir, result);
-            applyDispatchOutcome(memoryDir, job, { ...result, statusRadioId: statusMessage?.id || "" }, "failed-permanent", {
-              statusMessage
-            });
+              error: `Gate ${gate.gateId} rejected by ${gate.reviewer}: ${gate.decisionNote || gate.reason}`
+            };
+            if (run) {
+              appendRelayStatus(memoryDir, job, {
+                state: "failed-permanent",
+                attempt: job.attempt,
+                maxRetries,
+                exitCode: 403,
+                lastError: result.error,
+                sessionId: "",
+                ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
+                gateId: job.gateId
+              });
+              updateDispatchSourceState(memoryDir, job, {
+                deliveryState: "failed-permanent",
+                dispatchId: job.id,
+                threadKey: getDispatchThreadKey(job),
+                attempt: job.attempt,
+                maxRetries,
+                nextRetryAt: "",
+                sessionId: "",
+                lastError: result.error,
+                gateId: job.gateId
+              });
+              const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: "failed-permanent" });
+              appendDispatchLog(memoryDir, result);
+              applyDispatchOutcome(memoryDir, job, { ...result, statusRadioId: statusMessage?.id || "" }, "failed-permanent", {
+                statusMessage
+              });
+            }
+            skipped.push(result);
+            continue;
           }
-          results.push(result);
-          continue;
+          if (gate.status === "requested" || gate.status === "needs_changes") {
+            // Gate still pending → block retry
+            const result = {
+              ...job,
+              runnable: false,
+              reason: `Waiting for approval: gate ${gate.gateId} status=${gate.status}`,
+              exitCode: 451,
+              error: `Gate ${gate.gateId} still pending (${gate.status}). Use 'gate approve/reject --id ${gate.gateId}' to decide.`,
+              gateId: job.gateId
+            };
+            skipped.push(result);
+            continue;
+          }
+          // gate.status === "approved" or "waived" → proceed
         }
-        if (gate.status === "requested" || gate.status === "needs_changes") {
-          // Gate still pending → block retry
-          const result = {
-            ...job,
-            runnable: false,
-            reason: `Waiting for approval: gate ${gate.gateId} status=${gate.status}`,
-            exitCode: 451,
-            error: `Gate ${gate.gateId} still pending (${gate.status}). Use 'gate approve/reject --id ${gate.gateId}' to decide.`,
-            gateId: job.gateId
-          };
-          results.push(result);
-          continue;
-        }
-        // gate.status === "approved" or "waived" → proceed
       }
-    }
 
-    appendRelayStatus(memoryDir, job, {
-      state: "retrying",
-      attempt: job.attempt,
-      maxRetries,
-      exitCode: null,
-      lastError: "",
-      sessionId: "",
-      ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-      nextRetryAt: ""
-    });
-    updateDispatchSourceState(memoryDir, job, {
-      deliveryState: "retrying",
-      dispatchId: job.id,
-      threadKey: getDispatchThreadKey(job),
-      attempt: job.attempt,
-      maxRetries,
-      nextRetryAt: "",
-      sessionId: "",
-      lastError: ""
-    });
-    const result = runDispatchJob(memoryDir, job, runner, { isolateWorktree, worktreeRoot });
-    if (result.exitCode === 0) {
       appendRelayStatus(memoryDir, job, {
-        state: "acked",
+        state: "retrying",
         attempt: job.attempt,
         maxRetries,
-        exitCode: 0,
+        exitCode: null,
         lastError: "",
-        sessionId: result.sessionId || "",
+        sessionId: "",
         ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-        nextRetryAt: "",
-        worktree: result.worktree || null
+        nextRetryAt: ""
       });
       updateDispatchSourceState(memoryDir, job, {
-        deliveryState: "acked",
+        deliveryState: "retrying",
         dispatchId: job.id,
         threadKey: getDispatchThreadKey(job),
         attempt: job.attempt,
         maxRetries,
         nextRetryAt: "",
-        sessionId: result.sessionId || "",
-        lastError: "",
-        worktree: result.worktree || null
+        sessionId: "",
+        lastError: ""
       });
+      prepared.push({ job, runner, maxRetries });
     }
-    const finalState = result.exitCode === 0
-      ? "completed"
-      : getRelayFailureState(job.attempt, maxRetries);
-    const nextRetryAt = result.exitCode === 0 ? "" : computeNextRetryAt(job.attempt, maxRetries);
-    const lastError = result.exitCode === 0 ? "" : (result.error || result.stderr || "");
-    appendRelayStatus(memoryDir, job, {
-      state: finalState,
-      attempt: job.attempt,
-      maxRetries,
-      exitCode: result.exitCode,
-      lastError,
-      sessionId: result.sessionId || "",
-      ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-      nextRetryAt,
-      worktree: result.worktree || null
-    });
-    updateDispatchSourceState(memoryDir, job, {
-      deliveryState: finalState,
-      dispatchId: job.id,
-      threadKey: getDispatchThreadKey(job),
-      attempt: job.attempt,
-      maxRetries,
-      nextRetryAt,
-      sessionId: result.sessionId || "",
-      lastError,
-      worktree: result.worktree || null
-    });
-    const responseMessage = appendDispatchResponseMessage(memoryDir, job, { ...result, relayState: finalState });
-    const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: finalState });
-    const enrichedResult = {
-      ...result,
-      retry: true,
-      relayState: finalState,
-      attempt: job.attempt,
-      maxRetries,
-      nextRetryAt,
-      responseRadioId: responseMessage?.id || "",
-      statusRadioId: statusMessage?.id || ""
-    };
-    appendDispatchLog(memoryDir, enrichedResult);
-    applyDispatchOutcome(memoryDir, job, enrichedResult, finalState, {
-      responseMessage,
-      statusMessage
-    });
-    results.push(enrichedResult);
+    return { skipped, prepared };
+  };
+
+  const { skipped: results, prepared: preparedJobs } = run
+    ? withHubLock(memoryDir, "dispatch-retry-claim", claimPhase)
+    : claimPhase();
+
+  // Execute runners outside hub.lock, then re-acquire hub.lock to persist outcomes
+  for (const { job, runner, maxRetries } of preparedJobs) {
+    const result = runDispatchJob(memoryDir, job, runner, { isolateWorktree, worktreeRoot });
+    results.push(withHubLock(memoryDir, "dispatch-retry-outcome", () => (
+      persistDispatchRetryOutcome(memoryDir, job, result, maxRetries)
+    )));
   }
   return results;
 }

@@ -756,55 +756,120 @@ export function removePolicyRule(memoryDir, id, by = "manual") {
 }
 
 export function updateNotificationStatus(memoryDir, notificationId, status, deliveredTo = []) {
-  const file = path.join(memoryDir, "notifications", "notifications.jsonl");
-  const notifications = readNotifications(memoryDir).map((n) => {
-    if (n.id === notificationId) {
-      return {
-        ...n,
-        status,
-        deliveredTo: [...new Set([...(n.deliveredTo || []), ...deliveredTo])],
-        updatedAt: new Date().toISOString()
-      };
-    }
-    return n;
+  return withHubLock(memoryDir, "notification-status", () => {
+    const file = path.join(memoryDir, "notifications", "notifications.jsonl");
+    const notifications = readNotifications(memoryDir).map((n) => {
+      if (n.id === notificationId) {
+        return {
+          ...n,
+          status,
+          deliveredTo: [...new Set([...(n.deliveredTo || []), ...deliveredTo])],
+          updatedAt: new Date().toISOString()
+        };
+      }
+      return n;
+    });
+    ensureDir(path.dirname(file));
+    writeFileAtomic(file, notifications.map((n) => JSON.stringify(n)).join("\n") + "\n", "utf8");
   });
-  ensureDir(path.dirname(file));
-  writeFileAtomic(file, notifications.map((n) => JSON.stringify(n)).join("\n") + "\n", "utf8");
 }
 
 export function updateDispatchQueueEntry(memoryDir, entryId, updates) {
-  const file = path.join(memoryDir, "dispatch", "queue.jsonl");
-  const entries = readDispatchQueue(memoryDir).map((entry) => {
-    if (entry.id === entryId) {
-      return {
-        ...entry,
-        ...updates,
-        updatedAt: new Date().toISOString()
-      };
-    }
-    return entry;
+  return withHubLock(memoryDir, "dispatch-queue-update", () => {
+    const file = path.join(memoryDir, "dispatch", "queue.jsonl");
+    const entries = readDispatchQueue(memoryDir).map((entry) => {
+      if (entry.id === entryId) {
+        return {
+          ...entry,
+          ...updates,
+          updatedAt: new Date().toISOString()
+        };
+      }
+      return entry;
+    });
+    ensureDir(path.dirname(file));
+    writeFileAtomic(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
   });
-  ensureDir(path.dirname(file));
-  writeFileAtomic(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
 }
 
-export function releaseLock(lockPath, owner = "") {
+const activeHubLocks = new Map();
+const REAP_GUARD_STALE_MS = 5000;
+
+function safeStatSync(filePath) {
   try {
+    return fs.statSync(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function safeUnlinkSync(filePath) {
+  try {
+    fs.unlinkSync(filePath);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+function writeAndLinkAtomically(targetPath, content, uniqueSuffix) {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${uniqueSuffix}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
+    fs.linkSync(tmpPath, targetPath);
+  } finally {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+}
+
+export function releaseLock(lockPath, owner = "", token = "", pid = process.pid) {
+  let expectedOwner = owner;
+  let expectedToken = token;
+  let expectedPid = pid;
+  if (owner && typeof owner === "object") {
+    expectedOwner = owner.owner || "";
+    expectedToken = owner.token || token || "";
+    expectedPid = owner.pid ?? pid;
+  }
+  try {
+    const current = readLockFile(lockPath);
+    if (!current || Object.keys(current).length === 0 || current.parseError) {
+      return false;
+    }
+    if (Number(current.pid || 0) !== Number(expectedPid)) {
+      return false;
+    }
+    if (current.token || expectedToken) {
+      if (current.token !== expectedToken) {
+        return false;
+      }
+    }
     fs.unlinkSync(lockPath);
     appendLockEvent(lockPath, {
       type: "released",
-      owner: owner || "unknown",
-      pid: process.pid,
+      owner: expectedOwner || "unknown",
+      pid: expectedPid,
+      token: expectedToken || "",
       host: os.hostname()
     });
+    return true;
   } catch {
     // Lock may already be removed if it was considered stale.
+    return false;
   }
 }
 
 export function describeLock(lockPath, staleMs) {
   const data = readLockFile(lockPath);
-  const stat = fs.existsSync(lockPath) ? fs.statSync(lockPath) : null;
+  const stat = safeStatSync(lockPath);
   const createdAt = data.createdAt || "";
   const createdMs = createdAt ? Date.parse(createdAt) : NaN;
   const ageMs = Number.isNaN(createdMs)
@@ -814,6 +879,7 @@ export function describeLock(lockPath, staleMs) {
     path: lockPath,
     owner: data.owner || "",
     pid: data.pid || null,
+    token: data.token || "",
     host: data.host || "",
     cwd: data.cwd || "",
     createdAt,
@@ -875,70 +941,137 @@ export function isLockStale(lockPath, staleMs) {
 }
 
 export function removeToolDeclaration(memoryDir, tool) {
-  const file = getToolDeclarationsFile(memoryDir);
-  const name = normalizeToolName(tool);
-  const existing = readToolDeclarations(memoryDir);
-  const remaining = existing.filter((entry) => normalizeToolName(entry.tool) !== name);
-  if (remaining.length === existing.length) {
-    return false;
-  }
-  writeFileAtomic(file, remaining.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-  return true;
+  return withHubLock(memoryDir, "tool-declaration", () => {
+    const file = getToolDeclarationsFile(memoryDir);
+    const name = normalizeToolName(tool);
+    const existing = readToolDeclarations(memoryDir);
+    const remaining = existing.filter((entry) => normalizeToolName(entry.tool) !== name);
+    if (remaining.length === existing.length) {
+      return false;
+    }
+    writeFileAtomic(file, remaining.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    return true;
+  });
 }
 
 export function writeToolDeclaration(memoryDir, declaration) {
-  const file = getToolDeclarationsFile(memoryDir);
-  ensureDir(path.dirname(file));
-  const existing = readToolDeclarations(memoryDir);
-  const name = normalizeToolName(declaration.tool);
-  const updated = existing.filter((entry) => normalizeToolName(entry.tool) !== name);
-  updated.push(declaration);
-  writeFileAtomic(file, updated.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-  return declaration;
+  return withHubLock(memoryDir, "tool-declaration", () => {
+    const file = getToolDeclarationsFile(memoryDir);
+    ensureDir(path.dirname(file));
+    const existing = readToolDeclarations(memoryDir);
+    const name = normalizeToolName(declaration.tool);
+    const updated = existing.filter((entry) => normalizeToolName(entry.tool) !== name);
+    updated.push(declaration);
+    writeFileAtomic(file, updated.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    return declaration;
+  });
+}
+
+function tryReapStaleLock(lockPath, owner, staleMs, token) {
+  const staleStat = safeStatSync(lockPath);
+  if (!staleStat) {
+    return true;
+  }
+  const staleSnapshot = readLockFile(lockPath);
+  if (!isLockStale(lockPath, staleMs)) {
+    return false;
+  }
+
+  const reapGuardPath = `${lockPath}.reap`;
+  const guardPayload = JSON.stringify({
+    owner,
+    pid: process.pid,
+    token,
+    createdAt: new Date().toISOString()
+  });
+
+  let guardAcquired = false;
+  try {
+    writeAndLinkAtomically(reapGuardPath, guardPayload, `reap-${token}`);
+    guardAcquired = true;
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      return false;
+    }
+    const guardStat = safeStatSync(reapGuardPath);
+    if (guardStat && Date.now() - guardStat.mtimeMs > REAP_GUARD_STALE_MS) {
+      try {
+        safeUnlinkSync(reapGuardPath);
+      } catch {
+        // Another process may be removing it concurrently.
+      }
+    }
+    return false;
+  }
+
+  try {
+    const currentStat = safeStatSync(lockPath);
+    if (!currentStat) {
+      return true;
+    }
+    const current = readLockFile(lockPath);
+    const matchesSnapshot = (staleSnapshot.token || current.token)
+      ? (current.token === staleSnapshot.token && Number(current.pid || 0) === Number(staleSnapshot.pid || 0))
+      : (currentStat.ino === staleStat.ino && currentStat.mtimeMs === staleStat.mtimeMs);
+    if (!matchesSnapshot || !isLockStale(lockPath, staleMs)) {
+      return false;
+    }
+    if (safeUnlinkSync(lockPath)) {
+      appendLockEvent(lockPath, {
+        type: "stale-reaped",
+        owner,
+        pid: process.pid,
+        staleLock: staleSnapshot
+      });
+    }
+    return true;
+  } finally {
+    if (guardAcquired) {
+      try {
+        safeUnlinkSync(reapGuardPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
 }
 
 export function acquireLock(lockPath, owner, staleMs) {
+  ensureDir(path.dirname(lockPath));
   const started = Date.now();
+  const sleepIntervalMs = Math.min(100, Math.max(10, Math.floor(staleMs / 4)));
   while (Date.now() - started < staleMs) {
+    const token = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const payload = {
+      owner,
+      pid: process.pid,
+      token,
+      createdAt,
+      host: os.hostname(),
+      cwd: process.cwd(),
+      staleMs
+    };
     try {
-      const fd = fs.openSync(lockPath, "wx");
-      const payload = {
-        owner,
-        pid: process.pid,
-        createdAt: new Date().toISOString(),
-        host: os.hostname(),
-        cwd: process.cwd(),
-        staleMs
-      };
-      fs.writeFileSync(fd, JSON.stringify(payload, null, 2));
-      fs.closeSync(fd);
+      writeAndLinkAtomically(lockPath, JSON.stringify(payload, null, 2), token);
       appendLockEvent(lockPath, {
         type: "acquired",
         owner,
         pid: process.pid,
+        token,
         host: os.hostname()
       });
-      return;
+      return { lockPath, owner, pid: process.pid, token, createdAt };
     } catch (error) {
       if (error.code !== "EEXIST") {
         throw error;
       }
       if (isLockStale(lockPath, staleMs)) {
-        try {
-          const staleInfo = readLockFile(lockPath);
-          fs.unlinkSync(lockPath);
-          appendLockEvent(lockPath, {
-            type: "stale-reaped",
-            owner,
-            pid: process.pid,
-            staleLock: staleInfo
-          });
+        if (tryReapStaleLock(lockPath, owner, staleMs, token)) {
           continue;
-        } catch {
-          // Another process may have removed it first; retry.
         }
       }
-      sleep(100);
+      sleep(sleepIntervalMs);
     }
   }
   const status = describeLock(lockPath, staleMs);
@@ -956,12 +1089,28 @@ export function readToolDeclarationByTool(memoryDir, tool) {
 
 export function withHubLock(memoryDir, owner, fn, staleMs = 120000) {
   const lockPath = path.join(memoryDir, "locks", "hub.lock");
+  const resolvedLockPath = path.resolve(lockPath);
+  const active = activeHubLocks.get(resolvedLockPath);
+  if (active && active.pid === process.pid) {
+    active.depth += 1;
+    try {
+      return fn();
+    } finally {
+      active.depth -= 1;
+    }
+  }
   ensureDir(path.dirname(lockPath));
-  acquireLock(lockPath, owner, staleMs);
+  const handle = acquireLock(lockPath, owner, staleMs);
+  const entry = { token: handle.token, pid: handle.pid, depth: 1 };
+  activeHubLocks.set(resolvedLockPath, entry);
   try {
     return fn();
   } finally {
-    releaseLock(lockPath, owner);
+    entry.depth -= 1;
+    if (entry.depth <= 0) {
+      activeHubLocks.delete(resolvedLockPath);
+      releaseLock(lockPath, owner, handle.token, handle.pid);
+    }
   }
 }
 

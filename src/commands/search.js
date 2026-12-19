@@ -14,13 +14,16 @@ import { getOption, hasFlag, positionalArgs } from "../lib/cli.js";
  *
  * 只在明显落后（< 一半）时喊一声，避免正常抖动也刷屏。
  */
-function warnIfIndexBehind(stats, config, deps) {
+function warnIfIndexBehind(stats, config, deps, indexRecords = null) {
   try {
     const indexed = Number(stats.byType?.memory || 0);
-    const ledger = deps.readLedger(config.memoryDir).length;
-    if (ledger > 0 && indexed < ledger * 0.5) {
+    const records = Array.isArray(indexRecords)
+      ? indexRecords
+      : deps.buildMemoryIndex(deps.readLedger(config.memoryDir), config).records;
+    const visible = records.filter(deps.isMemoryLifecycleVisible).length;
+    if (visible > 0 && indexed < visible * 0.5) {
       console.error(
-        `[search] FTS5 index looks stale: ${indexed} memory record(s) indexed vs ${ledger} in the ledger. ` +
+        `[search] FTS5 index looks stale: ${indexed} memory record(s) indexed vs ${visible} visible in the ledger. ` +
         "Run \"ai-memory-hub search rebuild\" to repair."
       );
     }
@@ -62,15 +65,16 @@ export function searchCommand(argv, deps) {
       const db = createSearchDb(config.memoryDir);
       const stats = getIndexStats(db);
       if (stats.total > 0) {
-        warnIfIndexBehind(stats, config, deps);
+        const ledger = deps.readLedger(config.memoryDir);
+        const indexRecords = deps.buildMemoryIndex(ledger, config).records;
+        warnIfIndexBehind(stats, config, deps, indexRecords);
         const ftsEntityType = entityType || (filters.state === "fleeting" ? "fleeting" : "");
         const rawResults = searchIndex(db, query, { limit: Math.max(limit * 2, limit), entityType: ftsEntityType });
-        const ledger = deps.readLedger(config.memoryDir);
         // 过滤器与可见性都必须在这条路径上生效 —— FTS5 是**默认**分支，
         // 而 `filters` 原本只传给 legacy 分支，等于 `--project/--thread/--tags`
         // 在这里被静默忽略（真实踩过：`--project X` 仍返回别的 project 的记录）。
         const visibleRecords = deps.filterMemoryRecords(
-          deps.buildMemoryIndex(ledger, config).records,
+          indexRecords,
           filters
         );
         const recordsByKey = new Map();

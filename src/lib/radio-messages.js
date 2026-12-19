@@ -9,7 +9,7 @@
 // containsCorruptionMarker）。无任何 index.js 内部符号 → 直连 import，无需 init 注入。
 
 import path from "node:path";
-import { readEvents, readRadioCursor } from "./io.js";
+import { readEvents, readRadioCursor, withHubLock } from "./io.js";
 import { createId, ensureDir, isPlainObject } from "./cli.js";
 import { normalizeDispatchWorktreeMetadata } from "./entity-models.js";
 import { writeFileAtomic } from "../atomic-write.js";
@@ -87,12 +87,14 @@ export function recoverEmbeddedJsonMessage(value) {
 }
 
 export function updateRadioMessage(memoryDir, id, patch) {
-  const file = path.join(memoryDir, "radio", "messages.jsonl");
-  const messages = readRadioMessages(memoryDir).map((message) => (
-    message.id === id ? { ...message, ...patch } : message
-  ));
-  ensureDir(path.dirname(file));
-  writeFileAtomic(file, messages.map((message) => JSON.stringify(message)).join("\n") + (messages.length ? "\n" : ""), "utf8");
+  return withHubLock(memoryDir, "radio-update", () => {
+    const file = path.join(memoryDir, "radio", "messages.jsonl");
+    const messages = readRadioMessages(memoryDir).map((message) => (
+      message.id === id ? { ...message, ...patch } : message
+    ));
+    ensureDir(path.dirname(file));
+    writeFileAtomic(file, messages.map((message) => JSON.stringify(message)).join("\n") + (messages.length ? "\n" : ""), "utf8");
+  });
 }
 
 export function getUnreadRadioMessages(memoryDir, consumer) {

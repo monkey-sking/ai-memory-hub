@@ -26,7 +26,7 @@ const buttonVariants = {
   secondary:
     "border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-sunk active:bg-surface-sunk",
   ghost:
-    "border border-transparent bg-transparent text-ink-2 hover:bg-surface-sunk hover:text-ink active:bg-accent-tint active:text-accent-hover",
+    "border border-transparent bg-transparent text-ink-2 hover:bg-surface-sunk hover:text-ink active:bg-accent-tint active:text-accent-text",
   danger:
     "border border-transparent bg-danger text-white hover:bg-danger/90 active:bg-danger/80",
   /* --- legacy shadcn names -------------------------------------------- */

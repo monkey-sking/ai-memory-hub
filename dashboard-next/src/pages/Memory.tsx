@@ -207,8 +207,8 @@ export default function Memory() {
   }, [filtered, sortKey, sortDir])
 
   const sortIndicator = (key: SortKey) => {
-    if (sortKey !== key) return <span className="text-ink-5">↕</span>
-    return <span className="text-accent-hover">{sortDir === 'asc' ? '↑' : '↓'}</span>
+    if (sortKey !== key) return <span className="text-ink-3" aria-hidden="true">↕</span>
+    return <span className="text-accent-text" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
   }
 
   const clearFilters = () => {
@@ -512,7 +512,18 @@ export default function Memory() {
                       onClick={() => setSelected(record)}
                       className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-sunk"
                     >
-                      <td className="px-4 py-2.5 font-mono text-xs text-accent-hover">{id}</td>
+                      <td className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          onClick={event => {
+                            event.stopPropagation()
+                            setSelected(record)
+                          }}
+                          className="rounded-xs text-left font-mono text-xs text-accent-text hover:underline focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus)]"
+                        >
+                          {id}
+                        </button>
+                      </td>
                       <td className="px-4 py-2.5">
                         <Badge variant="neutral">{kind}</Badge>
                       </td>

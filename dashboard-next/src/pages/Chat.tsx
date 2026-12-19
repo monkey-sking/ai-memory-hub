@@ -289,9 +289,14 @@ export default function Chat() {
             flushBody
             className="h-[60vh] min-h-[420px]"
           >
-            {messages.length ? (
-              <div className="flex flex-col gap-3 p-4">
-                {messages.map(message => (
+            <div
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions text"
+              className={messages.length ? 'flex flex-col gap-3 p-4' : 'h-full'}
+            >
+              {messages.length ? (
+                messages.map(message => (
                   <div
                     key={message.id}
                     className={cn(
@@ -306,15 +311,15 @@ export default function Chat() {
                     </p>
                     <time dateTime={message.timestamp.toISOString()} className="text-xs text-ink-3">{message.timestamp.toLocaleTimeString()}</time>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                className="h-full"
-                icon={<MessageSquare className="h-5 w-5" />}
-                title={copy.empty}
-              />
-            )}
+                ))
+              ) : (
+                <EmptyState
+                  className="h-full"
+                  icon={<MessageSquare className="h-5 w-5" />}
+                  title={copy.empty}
+                />
+              )}
+            </div>
           </Panel>
         }
         side={

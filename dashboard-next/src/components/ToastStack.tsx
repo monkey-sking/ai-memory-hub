@@ -68,12 +68,12 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
     // box with both edges pinned stretches, so it covered a ~360px-wide, full-height
     // column on the right and ate every click there even with zero toasts.
     <div className="toast-stack pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md">
-      <div aria-live="polite" role="status" className="contents">
+      <div aria-live="polite" role="status" className="flex flex-col gap-2">
         {successToasts.map(toast => (
           <ToastItem key={toast.id} toast={toast} tone="success" icon={<CheckCircle2 className="w-5 h-5 text-primary shrink-0" />} onDismiss={onDismiss} closeLabel={closeLabel} />
         ))}
       </div>
-      <div role="alert" className="contents">
+      <div role="alert" className="flex flex-col gap-2">
         {errorToasts.map(toast => (
           <ToastItem key={toast.id} toast={toast} tone="error" icon={<XCircle className="w-5 h-5 text-danger shrink-0" />} onDismiss={onDismiss} closeLabel={closeLabel} />
         ))}

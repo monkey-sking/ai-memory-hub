@@ -12,6 +12,16 @@ import { POLICY_OPERATIONS } from "../lib/constants.js";
 import { ensureHub } from "../lib/entity-models.js";
 import { readProjects, readTasks, readWorkflows } from "../lib/entity-repo.js";
 import { sendErrorEnvelope, sendHtml, sendJson, sendPlain } from "../lib/http.js";
+import {
+  generateDashboardSessionToken,
+  injectSessionTokenIntoHtml,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteFetch,
+  isJsonContentType,
+  isStateChangingMethod,
+  isValidSessionToken
+} from "../lib/dashboard-security.js";
 import { readAgentById, readAgents, readPolicyRules, readRoleById, readRoles, readTeamById, readTeams, withHubLock, writeAgent, writeRole, writeTeam } from "../lib/io.js";
 import { getRoleRegistryFile, getTeamRegistryFile } from "../lib/registry-paths.js";
 import { renderDashboard, sendStaticAsset, sendStaticFile } from "../lib/tools-detect.js";
@@ -77,7 +87,8 @@ export function appCommand(argv, deps) {
   const port = Number(getOption(argv, "--port") || 38787);
   const config = loadConfig();
   ensureHub(config.memoryDir);
-  const realtime = dashboardRealtime.createDashboardRealtime(config.memoryDir);
+  const sessionToken = generateDashboardSessionToken();
+  const realtime = dashboardRealtime.createDashboardRealtime(config.memoryDir, { sessionToken });
   const broadcastDashboardUpdate = (reason) => realtime.broadcastSnapshot(reason);
   const backgroundQueue = getBackgroundQueue({
     onProgress: (task) => {
@@ -89,6 +100,17 @@ export function appCommand(argv, deps) {
       }
     }
   });
+
+  const getBoundAddress = () => {
+    const addr = server.address();
+    if (addr && typeof addr === "object") {
+      return {
+        host: addr.address || host,
+        port: addr.port || port
+      };
+    }
+    return { host, port };
+  };
 
   const server = http.createServer(async (req, res) => {
     const requestStartedAt = Date.now();
@@ -109,8 +131,31 @@ export function appCommand(argv, deps) {
       }
     });
     try {
-      const url = new URL(req.url || "/", `http://${host}:${port}`);
+      const bound = getBoundAddress();
+      const url = new URL(req.url || "/", `http://${bound.host}:${bound.port}`);
       const rawPathname = String(req.url || "/").split(/[?#]/, 1)[0] || "/";
+      const isApiRequest = url.pathname.startsWith("/api/");
+
+      if (!isAllowedHost(req.headers.host, bound.host, bound.port)) {
+        return isApiRequest
+          ? sendErrorEnvelope(res, 403, "Forbidden: invalid Host header")
+          : sendPlain(res, "Forbidden", 403);
+      }
+
+      if (isApiRequest) {
+        if (req.headers.origin !== undefined && !isAllowedOrigin(req.headers.origin, bound.host, bound.port)) {
+          return sendErrorEnvelope(res, 403, "Forbidden: invalid Origin header");
+        }
+        if (isCrossSiteFetch(req.headers["sec-fetch-site"])) {
+          return sendErrorEnvelope(res, 403, "Forbidden: cross-site request blocked");
+        }
+        if (!isValidSessionToken(req.headers["x-amh-token"], sessionToken)) {
+          return sendErrorEnvelope(res, 401, "Unauthorized: missing or invalid session token");
+        }
+        if (isStateChangingMethod(req.method) && !isJsonContentType(req.headers["content-type"])) {
+          return sendErrorEnvelope(res, 415, "Unsupported Media Type: Content-Type must be application/json");
+        }
+      }
       if ((req.method === "GET" || req.method === "HEAD") && rawPathname.startsWith("/assets/")) {
         return sendStaticAsset(res, rawPathname);
       }
@@ -1091,17 +1136,23 @@ export function appCommand(argv, deps) {
         return sendPlain(res, "Not Found", 404);
       }
       if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
-        return sendHtml(res, renderDashboard());
+        return sendHtml(res, injectSessionTokenIntoHtml(renderDashboard(), sessionToken));
       }
       return sendJson(res, { error: "not found" }, 404);
     } catch (error) {
-      console.error(`[req-error] ${requestMethod} ${requestRawPath}:`, error);
-      return sendErrorEnvelope(res, 500, error?.message || String(error), process.env.AMH_DEBUG === "1" ? String(error?.stack || "") : undefined);
+      const status = Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 600
+        ? error.statusCode
+        : 500;
+      if (status >= 500) {
+        console.error(`[req-error] ${requestMethod} ${requestRawPath}:`, error);
+      }
+      return sendErrorEnvelope(res, status, error?.message || String(error), process.env.AMH_DEBUG === "1" ? String(error?.stack || "") : undefined);
     }
   });
 
   server.on("upgrade", (req, socket) => {
-    realtime.handleUpgrade(req, socket, host, port);
+    const bound = getBoundAddress();
+    realtime.handleUpgrade(req, socket, bound.host, bound.port);
   });
 
   const stopDashboardWatcher = dashboardRealtime.watchDashboardState(config.memoryDir, broadcastDashboardUpdate);
@@ -1111,6 +1162,7 @@ export function appCommand(argv, deps) {
   });
 
   server.listen(port, host, () => {
-    console.log(`AI Memory Hub app: http://${host}:${port}`);
+    const bound = getBoundAddress();
+    console.log(`AI Memory Hub app: http://${host}:${bound.port}`);
   });
 }

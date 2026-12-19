@@ -92,16 +92,36 @@ function getFreePort() {
   });
 }
 
+const rawFetch = globalThis.fetch.bind(globalThis);
+let activeDashboardToken = "";
+
+function fetch(input, init = {}) {
+  const urlString = String(input);
+  if (activeDashboardToken && urlString.includes("/api/")) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("X-AMH-Token")) {
+      headers.set("X-AMH-Token", activeDashboardToken);
+    }
+    return rawFetch(input, { ...init, headers });
+  }
+  return rawFetch(input, init);
+}
+
 async function waitForServer(port, child) {
-  const url = `http://127.0.0.1:${port}/api/status`;
+  const url = `http://127.0.0.1:${port}/`;
   for (let attempt = 0; attempt < 50; attempt++) {
     if (child.exitCode !== null) {
       throw new Error(`dashboard exited early with code ${child.exitCode}`);
     }
     try {
-      const res = await fetch(url);
+      const res = await rawFetch(url);
       if (res.ok) {
-        return;
+        const html = await res.text();
+        const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+        if (match) {
+          activeDashboardToken = match[1];
+          return activeDashboardToken;
+        }
       }
     } catch {
       // retry until the server is listening
@@ -240,14 +260,16 @@ function createSocketReader(socket) {
   };
 }
 
-async function openWebSocket(port) {
+async function openWebSocket(port, token = activeDashboardToken) {
   const socket = net.connect({ host: "127.0.0.1", port });
   await once(socket, "connect");
   const reader = createSocketReader(socket);
   const key = crypto.randomBytes(16).toString("base64");
+  const wsPath = token ? `/ws?token=${encodeURIComponent(token)}` : "/ws";
   socket.write([
-    "GET /ws HTTP/1.1",
+    `GET ${wsPath} HTTP/1.1`,
     `Host: 127.0.0.1:${port}`,
+    `Origin: http://127.0.0.1:${port}`,
     "Upgrade: websocket",
     "Connection: Upgrade",
     `Sec-WebSocket-Key: ${key}`,

@@ -23,11 +23,40 @@ import path from "node:path";
 import { createId, ensureDir, isPlainObject } from "./cli.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { appendJsonl } from "../event-writer.js";
-import { readEvents, parseJsonlLine, countJsonlLines } from "./io.js";
+import { readEvents } from "./io.js";
 import { mirrorSync, mirrorUpsert, mirrorDelete } from "../sqlite-dualwrite.js";
+
+const PROJECTION_META_VERSION = 1;
+const PROJECTION_META_FILENAME = ".projection.meta.json";
+
+function statFileSafe(file) {
+  try {
+    return fs.statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isEntityEvent(event, definition) {
+  return Boolean(event) && (event.entity === definition.entity || String(event.type || "").startsWith(`${definition.entity}.`));
+}
+
+function readProjectionRecords(projectionFile, definition) {
+  return readEvents(projectionFile)
+    .map(definition.normalize)
+    .filter(definition.isValid);
+}
 
 export function getEntityProjectionFile(memoryDir, definition) {
   return path.join(memoryDir, definition.dirName, definition.projectionName);
+}
+
+export function getEntityProjectionMetaFile(memoryDir, definition) {
+  return path.join(memoryDir, definition.dirName, PROJECTION_META_FILENAME);
 }
 
 export function getEntityEventsFile(memoryDir, definition) {
@@ -36,17 +65,133 @@ export function getEntityEventsFile(memoryDir, definition) {
 
 export function readEntityEvents(memoryDir, definition) {
   return readEvents(getEntityEventsFile(memoryDir, definition))
-    .filter((event) => event.entity === definition.entity || String(event.type || "").startsWith(`${definition.entity}.`));
+    .filter((event) => isEntityEvent(event, definition));
+}
+
+export function readEntityProjectionMeta(memoryDir, definition) {
+  const metaFile = getEntityProjectionMetaFile(memoryDir, definition);
+  try {
+    if (!fs.existsSync(metaFile)) {
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+    if (
+      !isPlainObject(parsed)
+      || parsed.version !== PROJECTION_META_VERSION
+      || parsed.entity !== definition.entity
+      || !isPlainObject(parsed.events)
+      || !isPlainObject(parsed.projection)
+      || !isFiniteNumber(parsed.events.size)
+      || !isFiniteNumber(parsed.events.mtimeMs)
+      || !isFiniteNumber(parsed.events.ino)
+      || !isFiniteNumber(parsed.projection.size)
+      || !isFiniteNumber(parsed.projection.mtimeMs)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeEntityProjectionMeta(memoryDir, definition, eventsStat, projectionStat) {
+  if (!eventsStat || !projectionStat) {
+    return false;
+  }
+  const metaFile = getEntityProjectionMetaFile(memoryDir, definition);
+  const meta = {
+    version: PROJECTION_META_VERSION,
+    entity: definition.entity,
+    events: {
+      size: eventsStat.size,
+      mtimeMs: eventsStat.mtimeMs,
+      ino: eventsStat.ino
+    },
+    projection: {
+      size: projectionStat.size,
+      mtimeMs: projectionStat.mtimeMs
+    }
+  };
+  try {
+    ensureDir(path.dirname(metaFile));
+    writeFileAtomic(metaFile, `${JSON.stringify(meta)}\n`, "utf8");
+    return true;
+  } catch {
+    // Ignore checkpoint write errors on read-only paths so reads still succeed.
+    return false;
+  }
+}
+
+export function refreshEntityProjectionCheckpoint(memoryDir, definition, options = {}) {
+  const eventsStat = options.eventsStat || statFileSafe(getEntityEventsFile(memoryDir, definition));
+  const projectionStat = options.projectionStat || statFileSafe(getEntityProjectionFile(memoryDir, definition));
+  return writeEntityProjectionMeta(memoryDir, definition, eventsStat, projectionStat);
+}
+
+function readTailEntityEvents(eventsFile, offset, endOffset, definition) {
+  const delta = endOffset - offset;
+  if (delta <= 0) {
+    return [];
+  }
+  const checkBoundary = offset > 0;
+  const readStart = checkBoundary ? offset - 1 : offset;
+  const readLen = checkBoundary ? delta + 1 : delta;
+  const buffer = Buffer.allocUnsafe(readLen);
+  let fd;
+  try {
+    fd = fs.openSync(eventsFile, "r");
+    let totalRead = 0;
+    while (totalRead < readLen) {
+      const bytesRead = fs.readSync(fd, buffer, totalRead, readLen - totalRead, readStart + totalRead);
+      if (bytesRead === 0) {
+        // File shrank concurrently; fall back to full replay.
+        return null;
+      }
+      totalRead += bytesRead;
+    }
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (checkBoundary && buffer[0] !== 0x0a) {
+    // Previous end-of-file was not a newline boundary; fall back to full replay.
+    return null;
+  }
+
+  const tailText = buffer.subarray(checkBoundary ? 1 : 0).toString("utf8");
+  const lines = tailText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const events = [];
+  for (const line of lines) {
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      // Malformed or partial tail line; fall back to full replay.
+      return null;
+    }
+    if (isEntityEvent(parsed, definition)) {
+      events.push(parsed);
+    }
+  }
+  return events;
 }
 
 export function bootstrapEntityEventsFromProjection(memoryDir, definition) {
   const eventsFile = getEntityEventsFile(memoryDir, definition);
-  if (countJsonlLines(eventsFile) > 0) {
+  const eventsStat = statFileSafe(eventsFile);
+  if (eventsStat && eventsStat.size > 0) {
     return;
   }
-  const records = readEvents(getEntityProjectionFile(memoryDir, definition))
-    .map(definition.normalize)
-    .filter(definition.isValid);
+  const records = readProjectionRecords(getEntityProjectionFile(memoryDir, definition), definition);
   if (records.length === 0) {
     return;
   }
@@ -137,8 +282,13 @@ export function createEntityEvent(definition, action, record, { source = "ai-mem
   };
 }
 
-export function replayEntityEvents(events, definition) {
+function applyEntityEvents(baseRecords, events, definition) {
   const byId = new Map();
+  for (const record of baseRecords) {
+    if (record && record.id) {
+      byId.set(record.id, record);
+    }
+  }
   for (const event of events) {
     const action = String(event.action || String(event.type || "").split(".").pop() || "").toLowerCase();
     const record = event.record || event[definition.entity] || event.payload;
@@ -161,17 +311,100 @@ export function replayEntityEvents(events, definition) {
   return [...byId.values()];
 }
 
-export function materializeEntityProjection(memoryDir, definition) {
-  const records = replayEntityEvents(readEntityEvents(memoryDir, definition), definition);
+export function replayEntityEvents(events, definition) {
+  return applyEntityEvents([], events, definition);
+}
+
+function writeProjectionAndCheckpoint(memoryDir, definition, records, { eventsStat = null, ignoreErrors = false } = {}) {
   const file = getEntityProjectionFile(memoryDir, definition);
   const nextContent = records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : "");
+  let unchanged = false;
   try {
     if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === nextContent) {
-      return records;
+      unchanged = true;
     }
   } catch { /* fall through to write */ }
-  ensureDir(path.dirname(file));
-  writeFileAtomic(file, nextContent, "utf8");
+
+  if (!unchanged) {
+    try {
+      ensureDir(path.dirname(file));
+      writeFileAtomic(file, nextContent, "utf8");
+    } catch (error) {
+      if (!ignoreErrors) {
+        throw error;
+      }
+      return;
+    }
+  }
+
+  refreshEntityProjectionCheckpoint(memoryDir, definition, {
+    eventsStat: eventsStat || statFileSafe(getEntityEventsFile(memoryDir, definition)),
+    projectionStat: statFileSafe(file)
+  });
+}
+
+export function materializeEntityProjection(memoryDir, definition) {
+  const eventsStat = statFileSafe(getEntityEventsFile(memoryDir, definition));
+  const records = replayEntityEvents(readEntityEvents(memoryDir, definition), definition);
+  writeProjectionAndCheckpoint(memoryDir, definition, records, { eventsStat, ignoreErrors: false });
+  return records;
+}
+
+export function readEntityProjectionOrReplay(memoryDir, definition) {
+  bootstrapEntityEventsFromProjection(memoryDir, definition);
+  const eventsFile = getEntityEventsFile(memoryDir, definition);
+  const projectionFile = getEntityProjectionFile(memoryDir, definition);
+  const eventsStat = statFileSafe(eventsFile);
+  if (!eventsStat || eventsStat.size === 0) {
+    return readProjectionRecords(projectionFile, definition);
+  }
+
+  const projectionStat = statFileSafe(projectionFile);
+  const meta = readEntityProjectionMeta(memoryDir, definition);
+  const projectionMatches = Boolean(
+    projectionStat
+    && meta
+    && projectionStat.size === meta.projection.size
+    && projectionStat.mtimeMs === meta.projection.mtimeMs
+  );
+
+  // Fast path: both events.jsonl and projection match the checkpoint.
+  if (
+    projectionMatches
+    && eventsStat.size === meta.events.size
+    && eventsStat.mtimeMs === meta.events.mtimeMs
+    && eventsStat.ino === meta.events.ino
+  ) {
+    return readProjectionRecords(projectionFile, definition);
+  }
+
+  // Incremental tail path: events.jsonl grew in-place (same inode) and projection is intact.
+  if (
+    projectionMatches
+    && eventsStat.ino === meta.events.ino
+    && eventsStat.size > meta.events.size
+  ) {
+    const tailEvents = readTailEntityEvents(eventsFile, meta.events.size, eventsStat.size, definition);
+    if (tailEvents !== null) {
+      const baseRecords = readProjectionRecords(projectionFile, definition);
+      if (tailEvents.length === 0) {
+        refreshEntityProjectionCheckpoint(memoryDir, definition, { eventsStat, projectionStat });
+        return baseRecords;
+      }
+      const nextRecords = applyEntityEvents(baseRecords, tailEvents, definition);
+      writeProjectionAndCheckpoint(memoryDir, definition, nextRecords, { eventsStat, ignoreErrors: true });
+      return nextRecords;
+    }
+  }
+
+  // Fallback full replay: heal both projection and checkpoint.
+  const freshEventsStat = statFileSafe(eventsFile);
+  const events = readEntityEvents(memoryDir, definition);
+  if (events.length === 0) {
+    return readProjectionRecords(projectionFile, definition);
+  }
+  const records = replayEntityEvents(events, definition);
+  writeProjectionAndCheckpoint(memoryDir, definition, records, { eventsStat: freshEventsStat, ignoreErrors: true });
   return records;
 }
 

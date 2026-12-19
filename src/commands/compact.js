@@ -26,7 +26,14 @@ import zlib from "node:zlib";
 import { getOption, hasFlag, parsePositiveIntegerOption, positionalArgs } from "../lib/cli.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { withHubLock } from "../lib/io.js";
-import { getEntityEventsFile, getEntityProjectionFile, readEntityEvents, replayEntityEvents, materializeEntityProjection } from "../lib/entity-store.js";
+import {
+  getEntityEventsFile,
+  getEntityProjectionFile,
+  readEntityEvents,
+  replayEntityEvents,
+  materializeEntityProjection,
+  refreshEntityProjectionCheckpoint
+} from "../lib/entity-store.js";
 import { mirrorSync } from "../sqlite-dualwrite.js";
 import {
   getProjectEventStoreDefinition,
@@ -225,6 +232,7 @@ function applyEntity(config, name, definition, planned, { keepArchive }) {
     keptEvents: planned.keptEvents,
     droppedEvents: planned.droppedEvents
   });
+  refreshEntityProjectionCheckpoint(config.memoryDir, definition);
 
   return { lock, archived, records: records.length, projectionRewritten };
 }

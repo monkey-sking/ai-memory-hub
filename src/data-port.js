@@ -18,13 +18,14 @@ const PORT_FORMAT = "amh-port";
 const PORT_VERSION = 1;
 
 // 永不打包的路径：运行时锁 / 循环备份 / 运行期日志与状态 / 历史同步归档 /
-// 可重建的二进制索引 / 临时文件。迁移包只携带"记忆与工作数据"，不背运行期噪声。
-const DENY_SEGMENTS = new Set(["backups", "locks", "dispatch-runs", "synced", "state", "context"]);
+// 本地凭据目录 / 可重建的二进制索引 / 临时文件。迁移包只携带"记忆与工作数据"，不背运行期噪声与本地凭据。
+const DENY_SEGMENTS = new Set(["backups", "locks", "dispatch-runs", "synced", "state", "context", "credentials"]);
 
 function isDenied(relPath) {
-  const parts = relPath.split(path.sep);
+  const normalized = String(relPath || "").replace(/\\/g, "/");
+  const parts = normalized.split("/");
   if (parts.some((s) => DENY_SEGMENTS.has(s))) return true;
-  const base = path.basename(relPath);
+  const base = path.posix.basename(normalized);
   if (base === "search-index.db") return true;
   if (base.endsWith(".tmp")) return true;
   if (base.endsWith(".log")) return true;
@@ -46,7 +47,7 @@ function walkFiles(rootDir) {
     for (const e of entries) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
-        stack.push(full);
+        if (!DENY_SEGMENTS.has(e.name)) stack.push(full);
       } else if (e.isFile()) {
         const rel = path.relative(rootDir, full);
         if (!isDenied(rel)) out.push(rel);
@@ -101,6 +102,10 @@ export function planImportMemoryBundle(memoryDir, bundle) {
     const clean = safeRel(rel);
     if (!clean) {
       plan.push({ rel, skipped: true, reason: "invalid path" });
+      continue;
+    }
+    if (isDenied(clean)) {
+      plan.push({ rel, skipped: true, reason: "denied path" });
       continue;
     }
     const target = path.join(root, clean);

@@ -209,18 +209,31 @@ export function taskClaimCommand(argv, deps) {
   deps.ensureHub(config.memoryDir);
   const ttlMs = deps.getClaimTtlMs(config);
   // P1 linkage: if the current claim is stale, the previous assignee should drop back to idle.
-  const preTask = readTasks(config.memoryDir).find((t) => t.id === id);
-  const staleAssignee = preTask && deps.isClaimStale(preTask, Date.parse(new Date().toISOString()), ttlMs) ? (preTask.assignee || "") : "";
+  let staleAssignee = "";
   const task = deps.withHubLock(config.memoryDir, "task-claim", () => {
     return deps.updateTask(config.memoryDir, id, (current) => {
       const nowIso = new Date().toISOString();
       const nowMs = Date.parse(nowIso);
       let next = current;
+      let releasedStaleClaim = false;
       // Auto-release a stale claim before allowing a new one (Cumora-style self-heal).
       if (deps.isClaimStale(current, nowMs, ttlMs)) {
+        staleAssignee = current.assignee || "";
         next = deps.releaseStaleClaim(current, nowIso);
+        releasedStaleClaim = true;
       }
-      const alreadyClaimed = next.status === "claimed";
+      if (["done", "cancelled", "in_progress"].includes(next.status)) {
+        throw new Error(`Cannot claim task ${id}: task is ${next.status}.`);
+      }
+      if (next.status === "claimed" && next.assignee !== by) {
+        throw new Error(`Cannot claim task ${id}: already claimed by ${next.assignee || "unknown"}.`);
+      }
+      const isRenewal = !releasedStaleClaim && next.status === "claimed" && next.assignee === by;
+      const noteText = releasedStaleClaim
+        ? `Re-claimed by ${by} (previous claim${staleAssignee ? ` by ${staleAssignee}` : ""} expired/released).`
+        : isRenewal
+          ? `Claim renewed by ${by}.`
+          : `Claimed by ${by}.`;
       return {
         ...next,
         status: "claimed",
@@ -230,7 +243,7 @@ export function taskClaimCommand(argv, deps) {
         updatedAt: nowIso,
         notes: [
           ...(next.notes || []),
-          deps.createTaskNote(by, alreadyClaimed ? `Re-claimed by ${by} (previous claim expired/released).` : `Claimed by ${by}.`)
+          deps.createTaskNote(by, noteText)
         ]
       };
     });

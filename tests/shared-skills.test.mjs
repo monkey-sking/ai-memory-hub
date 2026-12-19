@@ -254,14 +254,18 @@ function getFreePort() {
 }
 
 async function waitForAppServer(port, child) {
-  const url = `http://127.0.0.1:${port}/api/status`;
+  const url = `http://127.0.0.1:${port}/`;
   for (let attempt = 0; attempt < 50; attempt++) {
     if (child.exitCode !== null) {
       throw new Error(`app server exited early with code ${child.exitCode}`);
     }
     try {
       const res = await fetch(url);
-      if (res.ok) return;
+      if (res.ok) {
+        const html = await res.text();
+        const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+        if (match) return match[1];
+      }
     } catch {
       // retry until listening
     }
@@ -302,7 +306,8 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
       windowsHide: true
     });
     try {
-      await waitForAppServer(port, child);
+      const token = await waitForAppServer(port, child);
+      const authHeaders = { "x-amh-token": token };
       const endpoint = `http://127.0.0.1:${port}/api/skills/install`;
 
       // Cross-origin text/plain request (CSRF + git option injection vector) must be rejected before git runs
@@ -310,7 +315,8 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
         method: "POST",
         headers: {
           "Origin": "https://untrusted.example",
-          "Content-Type": "text/plain"
+          "Content-Type": "text/plain",
+          ...authHeaders
         },
         body: JSON.stringify({ source: "--invalid-inert-option.git" })
       });
@@ -319,7 +325,7 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
       // text/plain without Origin must be rejected with 415
       const textPlainRes = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "text/plain" },
+        headers: { "Content-Type": "text/plain", ...authHeaders },
         body: JSON.stringify({ source: localSkill })
       });
       assert.equal(textPlainRes.status, 415);
@@ -327,7 +333,7 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
       // Leading-dash source with application/json must return HTTP 400 without raw git error output
       const dashSourceRes = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ source: "--invalid-inert-option.git" })
       });
       assert.equal(dashSourceRes.status, 400);
@@ -337,7 +343,7 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
       // Non-https protocol must return HTTP 400
       const httpSourceRes = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ source: "http://example.com/skill.git" })
       });
       assert.equal(httpSourceRes.status, 400);
@@ -345,7 +351,7 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
       // Leading-dash ref must return HTTP 400
       const dashRefRes = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ source: "https://example.com/skill.git", ref: "--upload-pack=id" })
       });
       assert.equal(dashRefRes.status, 400);
@@ -355,7 +361,8 @@ test("POST /api/skills/install rejects cross-origin/text-plain requests and retu
         method: "POST",
         headers: {
           "Origin": `http://127.0.0.1:${port}`,
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          ...authHeaders
         },
         body: JSON.stringify({ source: localSkill })
       });

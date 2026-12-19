@@ -36,14 +36,18 @@ function getFreePort() {
 }
 
 async function waitForServer(port, child) {
-  const url = `http://127.0.0.1:${port}/api/status`;
+  const url = `http://127.0.0.1:${port}/`;
   for (let attempt = 0; attempt < 50; attempt++) {
     if (child.exitCode !== null) {
       throw new Error(`dashboard exited early with code ${child.exitCode}`);
     }
     try {
       const res = await fetch(url);
-      if (res.ok) return;
+      if (res.ok) {
+        const html = await res.text();
+        const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+        if (match) return match[1];
+      }
     } catch {
       // retry until server is ready
     }
@@ -181,12 +185,13 @@ test("GET /api/data/export and POST /api/data/import never leak or overwrite cre
     });
 
     try {
-      await waitForServer(port, child);
+      const token = await waitForServer(port, child);
+      const authHeaders = { "x-amh-token": token };
 
       // Create an inert credential profile via POST /api/credentials
       const createRes = await fetch(`http://127.0.0.1:${port}/api/credentials`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           id: "inert-profile",
           label: "Inert Test Profile",
@@ -205,7 +210,7 @@ test("GET /api/data/export and POST /api/data/import never leak or overwrite cre
       assert.ok(originalCredText.includes("inert-profile"));
 
       // GET /api/data/export must never include credentials/profiles.json or any credentials/* key
-      const exportRes = await fetch(`http://127.0.0.1:${port}/api/data/export`);
+      const exportRes = await fetch(`http://127.0.0.1:${port}/api/data/export`, { headers: authHeaders });
       assert.equal(exportRes.status, 200);
       const bundle = await exportRes.json();
       const leakedKeys = Object.keys(bundle.stores || {}).filter(
@@ -228,7 +233,7 @@ test("GET /api/data/export and POST /api/data/import never leak or overwrite cre
 
       const dryRunRes = await fetch(`http://127.0.0.1:${port}/api/data/import`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ apply: false, bundle: craftedBundle })
       });
       assert.equal(dryRunRes.status, 200);
@@ -246,7 +251,7 @@ test("GET /api/data/export and POST /api/data/import never leak or overwrite cre
 
       const applyRes = await fetch(`http://127.0.0.1:${port}/api/data/import`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ apply: true, bundle: craftedBundle })
       });
       assert.equal(applyRes.status, 200);

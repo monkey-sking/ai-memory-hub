@@ -4,6 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { dispatchJobFromRadioMessage } from "../src/lib/dispatch.js";
+import { rebuildDispatchJobFromRelay } from "../src/lib/dispatch-orchestration.js";
+import { finalizeDispatchJob, invokeRunnerCommandAsync, prepareDispatchJobContext } from "../src/lib/dispatch-run.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(repoRoot, "src", "index.js");
@@ -1698,5 +1701,352 @@ test('dispatch skips follow-up for a completed session', async () => {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.jobs.length, 0);
+  });
+});
+
+test("dispatch filters dispatched and ineligible radio messages and tasks before applying limit", async () => {
+  await withHub(async (memoryDir) => {
+    const baseMs = Date.now() - 60_000;
+    // 10 newer radio messages that are already dispatched or failed, plus 2 eligible older ones
+    for (let i = 0; i < 10; i += 1) {
+      const id = `radio-ineligible-${i}`;
+      const ts = new Date(baseMs + (20 + i) * 1000).toISOString();
+      await appendJsonl(path.join(memoryDir, "radio", "messages.jsonl"), {
+        id,
+        ts,
+        from: "claude",
+        to: "codex",
+        type: "request",
+        text: `Ineligible radio ${i}`,
+        project: "test-project"
+      });
+      if (i < 5) {
+        await appendJsonl(path.join(memoryDir, "state", "dispatch-log.jsonl"), {
+          id: `radio:${id}`,
+          runnable: true,
+          exitCode: 0
+        });
+      } else {
+        await appendJsonl(path.join(memoryDir, "state", "relay-status.jsonl"), {
+          id: `relay-${id}`,
+          ts,
+          threadKey: `codex:test-project:${id}`,
+          sourceKind: "radio",
+          sourceId: id,
+          dispatchId: `radio:${id}`,
+          state: "failed",
+          attempt: 1,
+          maxRetries: 3,
+          project: "test-project",
+          tool: "codex",
+          thread: id
+        });
+      }
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const id = `radio-eligible-${i}`;
+      const ts = new Date(baseMs + i * 1000).toISOString();
+      await appendJsonl(path.join(memoryDir, "radio", "messages.jsonl"), {
+        id,
+        ts,
+        from: "claude",
+        to: "codex",
+        type: "request",
+        text: `Eligible radio ${i}`,
+        project: "test-project"
+      });
+    }
+
+    // 10 older open tasks that are already dispatched or failed, plus 2 newer eligible tasks
+    for (let i = 0; i < 10; i += 1) {
+      const id = `task-ineligible-${i}`;
+      const ts = new Date(baseMs + i * 1000).toISOString();
+      await appendJsonl(path.join(memoryDir, "tasks", "tasks.jsonl"), {
+        id,
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: "",
+        createdBy: "test",
+        assignee: "codex",
+        status: "claimed",
+        priority: "normal",
+        project: "test-project",
+        title: `Ineligible task ${i}`,
+        description: "",
+        handoff: "",
+        notes: []
+      });
+      if (i < 5) {
+        await appendJsonl(path.join(memoryDir, "state", "dispatch-log.jsonl"), {
+          id: `task:${id}`,
+          runnable: true,
+          exitCode: 0
+        });
+      } else {
+        await appendJsonl(path.join(memoryDir, "state", "relay-status.jsonl"), {
+          id: `relay-${id}`,
+          ts,
+          threadKey: `codex:test-project:${id}`,
+          sourceKind: "task",
+          sourceId: id,
+          dispatchId: `task:${id}`,
+          state: "failed",
+          attempt: 1,
+          maxRetries: 3,
+          project: "test-project",
+          tool: "codex",
+          thread: id
+        });
+      }
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const id = `task-eligible-${i}`;
+      const ts = new Date(baseMs + (30 + i) * 1000).toISOString();
+      await appendJsonl(path.join(memoryDir, "tasks", "tasks.jsonl"), {
+        id,
+        createdAt: ts,
+        updatedAt: ts,
+        completedAt: "",
+        createdBy: "test",
+        assignee: "codex",
+        status: "claimed",
+        priority: "normal",
+        project: "test-project",
+        title: `Eligible task ${i}`,
+        description: "",
+        handoff: "",
+        notes: []
+      });
+    }
+
+    const result = runCli(memoryDir, ["dispatch", "--to", "codex", "--project", "test-project", "--limit", "10"]);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const payload = JSON.parse(result.stdout);
+    const ids = payload.results.map((item) => item.refId);
+    assert.deepEqual(ids, ["radio-eligible-1", "radio-eligible-0", "task-eligible-0", "task-eligible-1"]);
+  });
+});
+
+test("dispatch retry detects oscillation on consecutive identical failures and abandons early", async () => {
+  await withHub(async (memoryDir) => {
+    const binDir = path.join(memoryDir, "fake-failing-codex-bin");
+    await fs.mkdir(binDir, { recursive: true });
+    const runnerScript = path.join(binDir, "fake-codex-fail.mjs");
+    await fs.writeFile(runnerScript, [
+      "const args = process.argv.slice(2);",
+      'if (args.includes("--version")) { console.log("fake-codex 1.0.0"); process.exit(0); }',
+      'if (args.includes("--help")) { console.log("fake codex help"); process.exit(0); }',
+      'console.error("deterministic failure: invalid configuration");',
+      "process.exit(1);"
+    ].join("\n"), "utf8");
+    if (process.platform === "win32") {
+      await fs.writeFile(
+        path.join(binDir, "codex.cmd"),
+        `@echo off\r\n"${process.execPath}" "${runnerScript}" %*\r\n`,
+        "utf8"
+      );
+    } else {
+      const runnerPath = path.join(binDir, "codex");
+      await fs.writeFile(
+        runnerPath,
+        `#!/bin/sh\nexec "${process.execPath}" "${runnerScript}" "$@"\n`,
+        "utf8"
+      );
+      await fs.chmod(runnerPath, 0o755);
+    }
+
+    const now = new Date().toISOString();
+    await appendJsonl(path.join(memoryDir, "tasks", "tasks.jsonl"), {
+      id: "task-oscillate",
+      createdAt: now,
+      updatedAt: now,
+      completedAt: "",
+      createdBy: "test",
+      assignee: "codex",
+      status: "claimed",
+      priority: "normal",
+      project: "test-project",
+      title: "Deterministically failing task",
+      description: "",
+      handoff: "",
+      notes: []
+    });
+
+    const first = runCli(
+      memoryDir,
+      ["dispatch", "--run", "--to", "codex", "--project", "test-project", "--limit", "1"],
+      prependPathEnv(binDir)
+    );
+    assert.equal(first.status, 0, first.stderr || first.stdout);
+    const firstPayload = JSON.parse(first.stdout);
+    assert.equal(firstPayload.results.length, 1);
+    assert.equal(firstPayload.results[0].relayState, "failed");
+    assert.equal(firstPayload.results[0].oscillating, false);
+    assert.equal(firstPayload.results[0].attempt, 1);
+    assert.ok(firstPayload.results[0].nextRetryAt);
+
+    const relayFile = path.join(memoryDir, "state", "relay-status.jsonl");
+    const statusesAfterFirst = await readJsonl(relayFile);
+    const firstFailed = statusesAfterFirst.at(-1);
+    assert.equal(firstFailed.state, "failed");
+    assert.equal(firstFailed.oscillating, false);
+    assert.ok(firstFailed.fingerprint);
+
+    // Backdate nextRetryAt so the retry is immediately due
+    firstFailed.nextRetryAt = new Date(Date.now() - 1000).toISOString();
+    await fs.writeFile(
+      relayFile,
+      `${statusesAfterFirst.map((row) => JSON.stringify(row)).join("\n")}\n`,
+      "utf8"
+    );
+
+    const retry = runCli(
+      memoryDir,
+      ["dispatch", "retry", "--run", "--to", "codex", "--project", "test-project", "--limit", "1"],
+      prependPathEnv(binDir)
+    );
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const retryPayload = JSON.parse(retry.stdout);
+    assert.equal(retryPayload.results.length, 1);
+    assert.equal(retryPayload.results[0].retry, true);
+    assert.equal(retryPayload.results[0].attempt, 2);
+    assert.equal(retryPayload.results[0].relayState, "abandoned");
+    assert.equal(retryPayload.results[0].oscillating, true);
+    assert.equal(retryPayload.results[0].nextRetryAt, "");
+
+    const statusesAfterRetry = await readJsonl(relayFile);
+    const abandoned = statusesAfterRetry.at(-1);
+    assert.equal(abandoned.state, "abandoned");
+    assert.equal(abandoned.oscillating, true);
+    assert.equal(abandoned.fingerprint, firstFailed.fingerprint);
+    assert.equal(abandoned.nextRetryAt, "");
+
+    const tasks = await readJsonl(path.join(memoryDir, "tasks", "tasks.jsonl"));
+    const latestTask = tasks.filter((t) => t.id === "task-oscillate").at(-1);
+    assert.equal(latestTask.deliveryState, "abandoned");
+    assert.equal(latestTask.nextRetryAt, "");
+  });
+});
+
+test("rebuildDispatchJobFromRelay preserves sessionId for session-targeted radio messages and falls back to entry.sessionId", async () => {
+  await withHub(async (memoryDir) => {
+    const now = new Date().toISOString();
+    await appendJsonl(path.join(memoryDir, "radio", "messages.jsonl"), {
+      id: "radio-session-target",
+      ts: now,
+      from: "codex",
+      to: "session:Claude:sess-target-42",
+      type: "request",
+      text: "Resume exact Claude session",
+      thread: "thread-session-42",
+      project: "test-project"
+    });
+    await appendJsonl(path.join(memoryDir, "radio", "messages.jsonl"), {
+      id: "radio-tool-target",
+      ts: now,
+      from: "claude",
+      to: "codex",
+      type: "request",
+      text: "Fallback to relay sessionId",
+      thread: "thread-tool-99",
+      project: "test-project"
+    });
+
+    const directBuilt = dispatchJobFromRadioMessage({
+      id: "radio-session-target",
+      to: "session:Claude:sess-target-42",
+      text: "Resume exact Claude session",
+      thread: "thread-session-42",
+      project: "test-project"
+    });
+    assert.equal(directBuilt.tool, "claude");
+    assert.equal(directBuilt.sessionId, "sess-target-42");
+    assert.deepEqual(directBuilt.roles, []);
+
+    const rebuiltSession = rebuildDispatchJobFromRelay(memoryDir, {
+      sourceKind: "radio",
+      sourceId: "radio-session-target",
+      tool: "claude",
+      sessionId: "",
+      gateId: "gate-1"
+    });
+    assert.ok(rebuiltSession);
+    assert.equal(rebuiltSession.tool, "claude");
+    assert.equal(rebuiltSession.sessionId, "sess-target-42");
+    assert.deepEqual(rebuiltSession.roles, []);
+    assert.equal(rebuiltSession.gateId, "gate-1");
+
+    const rebuiltFallback = rebuildDispatchJobFromRelay(memoryDir, {
+      sourceKind: "radio",
+      sourceId: "radio-tool-target",
+      tool: "codex",
+      sessionId: "sess-fallback-99",
+      gateId: ""
+    });
+    assert.ok(rebuiltFallback);
+    assert.equal(rebuiltFallback.tool, "codex");
+    assert.equal(rebuiltFallback.sessionId, "sess-fallback-99");
+    assert.deepEqual(rebuiltFallback.roles, []);
+  });
+});
+
+test("invokeRunnerCommandAsync and finalizeDispatchJob record timed_out without transient spawn retries", async () => {
+  await withHub(async (memoryDir) => {
+    const counterFile = path.join(memoryDir, "async-timeout-invocations.txt");
+    const sleeperScript = path.join(memoryDir, "sleeper-runner.mjs");
+    await fs.writeFile(sleeperScript, [
+      'import fs from "node:fs";',
+      `fs.appendFileSync(${JSON.stringify(counterFile)}, "1\\n", "utf8");`,
+      "setTimeout(() => {}, 10_000);"
+    ].join("\n"), "utf8");
+
+    const runner = {
+      tool: "codex",
+      command: process.execPath,
+      commandName: "node",
+      args: [sleeperScript],
+      promptMode: "stdin",
+      outputMode: "text",
+      usesShell: false,
+      available: true
+    };
+    const job = {
+      id: "task:task-async-timeout",
+      kind: "task",
+      tool: "codex",
+      project: "test-project",
+      text: "Simulate async runner timeout",
+      refId: "task-async-timeout",
+      thread: "task-async-timeout",
+      roles: []
+    };
+
+    const ctx = prepareDispatchJobContext(memoryDir, job, runner, { organonBrief: false });
+    const completed = await invokeRunnerCommandAsync(
+      runner,
+      [sleeperScript],
+      "",
+      120,
+      ctx.cwd,
+      ctx.credentialEnv,
+      { transientRetries: 2, transientBackoffMs: 10 }
+    );
+
+    assert.equal(completed.status, null);
+    assert.equal(completed.signal, "SIGKILL");
+    assert.equal(completed.error?.code, "ETIMEDOUT");
+    assert.match(completed.error?.message || "", /exceeded 120ms timeout/);
+
+    const invocations = (await fs.readFile(counterFile, "utf8")).trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(invocations.length, 1, "timeout must not trigger transient spawn retries");
+
+    const finalized = finalizeDispatchJob(memoryDir, job, runner, completed, ctx);
+    assert.equal(finalized.runStatus, "timed_out");
+    assert.equal(finalized.verificationResult, "timed_out");
+
+    const runs = await readJsonl(path.join(memoryDir, "state", "dispatch-runs.jsonl"));
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, "timed_out");
+    assert.equal(runs[0].verificationResult, "timed_out");
   });
 });

@@ -21,7 +21,7 @@ import { ASYNC_CALL_STATES, DEFAULT_DISPATCH_ACK_TIMEOUT_MS, isRelayTimedOut, is
 import { ensureDir } from "./cli.js";
 import { summarizeText } from "./format.js";
 import { readDiscoveredModels } from "./tools-detect.js";
-import { dispatchJobFromTask, dispatchJobFromWorkflow, dispatchJobFromRelayEntry, shouldDispatchJob, isClosedDispatchSourceState, isDirectDispatchRadioMessage, normalizeToolName, getDispatchThreadKey, getDispatchSourceKey, nextRelayAttempt, shouldPersistDispatchReport } from "./dispatch.js";
+import { dispatchJobFromRadioMessage, dispatchJobFromTask, dispatchJobFromWorkflow, dispatchJobFromRelayEntry, shouldDispatchJob, isClosedDispatchSourceState, isDirectDispatchRadioMessage, getDispatchThreadKey, getDispatchSourceKey, nextRelayAttempt, shouldPersistDispatchReport } from "./dispatch.js";
 import { computeNextRetryAt, getDispatchJobMaxRetries, getRelayFailureState, isRelayRetryRunnable, shouldRetryJob } from "./dispatch-retry.js";
 import { runDispatchJob } from "./dispatch-run.js";
 import { runDispatchPool } from "./dispatch-pool.js";
@@ -33,7 +33,6 @@ import { updateTask, normalizeDispatchWorktreeMetadata } from "./entity-models.j
 import { relayFailureFingerprint } from "./entity-factory.js";
 import { createTaskNote } from "./entity-index.js";
 import { getToolRunner } from "./runner-core.js";
-import { resolveAgentTarget } from "../agent-wake.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { appendApprovalGateEvent, appendDispatchLog, countRecentRelayOscillation, readApprovalGates, readDispatchLog, readLatestRelayStatusBySource, readSessions, readToolDeclarationByTool, withHubLock } from "./io.js";
 
@@ -305,7 +304,7 @@ function prepareDispatchJobForRun(memoryDir, job, relayState, { model, run, isol
 // processDispatchJobResult: does everything AFTER the runner subprocess finishes.
 // Handles relay status updates, radio messages, dispatch log, and outcome application.
 
-function processDispatchJobResult(memoryDir, job, result, { attempt, maxRetries }) {
+function processDispatchJobResult(memoryDir, job, result, { attempt, maxRetries, retry = false }) {
   if (result.exitCode === 0) {
     appendRelayStatus(memoryDir, job, {
       state: "acked", attempt, maxRetries, exitCode: 0,
@@ -345,7 +344,9 @@ function processDispatchJobResult(memoryDir, job, result, { attempt, maxRetries 
   const responseMessage = appendDispatchResponseMessage(memoryDir, job, { ...result, relayState: resolvedState });
   const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: resolvedState, oscillating });
   const enrichedResult = {
-    ...result, relayState: resolvedState, oscillating, attempt, maxRetries,
+    ...result,
+    ...(retry ? { retry: true } : {}),
+    relayState: resolvedState, oscillating, attempt, maxRetries,
     nextRetryAt: resolvedNextRetryAt,
     responseRadioId: responseMessage?.id || "",
     statusRadioId: statusMessage?.id || ""
@@ -407,78 +408,6 @@ export async function executeDispatch(memoryDir, {
     }
   }
   return results;
-}
-
-function persistDispatchRetryOutcome(memoryDir, job, result, maxRetries) {
-  if (result.exitCode === 0) {
-    appendRelayStatus(memoryDir, job, {
-      state: "acked",
-      attempt: job.attempt,
-      maxRetries,
-      exitCode: 0,
-      lastError: "",
-      sessionId: result.sessionId || "",
-      ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-      nextRetryAt: "",
-      worktree: result.worktree || null
-    });
-    updateDispatchSourceState(memoryDir, job, {
-      deliveryState: "acked",
-      dispatchId: job.id,
-      threadKey: getDispatchThreadKey(job),
-      attempt: job.attempt,
-      maxRetries,
-      nextRetryAt: "",
-      sessionId: result.sessionId || "",
-      lastError: "",
-      worktree: result.worktree || null
-    });
-  }
-  const finalState = result.exitCode === 0
-    ? "completed"
-    : getRelayFailureState(job.attempt, maxRetries);
-  const nextRetryAt = result.exitCode === 0 ? "" : computeNextRetryAt(job.attempt, maxRetries);
-  const lastError = result.exitCode === 0 ? "" : (result.error || result.stderr || "");
-  appendRelayStatus(memoryDir, job, {
-    state: finalState,
-    attempt: job.attempt,
-    maxRetries,
-    exitCode: result.exitCode,
-    lastError,
-    sessionId: result.sessionId || "",
-    ackTimeout: DEFAULT_DISPATCH_ACK_TIMEOUT_MS,
-    nextRetryAt,
-    worktree: result.worktree || null
-  });
-  updateDispatchSourceState(memoryDir, job, {
-    deliveryState: finalState,
-    dispatchId: job.id,
-    threadKey: getDispatchThreadKey(job),
-    attempt: job.attempt,
-    maxRetries,
-    nextRetryAt,
-    sessionId: result.sessionId || "",
-    lastError,
-    worktree: result.worktree || null
-  });
-  const responseMessage = appendDispatchResponseMessage(memoryDir, job, { ...result, relayState: finalState });
-  const statusMessage = appendDispatchStatusMessage(memoryDir, job, { ...result, relayState: finalState });
-  const enrichedResult = {
-    ...result,
-    retry: true,
-    relayState: finalState,
-    attempt: job.attempt,
-    maxRetries,
-    nextRetryAt,
-    responseRadioId: responseMessage?.id || "",
-    statusRadioId: statusMessage?.id || ""
-  };
-  appendDispatchLog(memoryDir, enrichedResult);
-  applyDispatchOutcome(memoryDir, job, enrichedResult, finalState, {
-    responseMessage,
-    statusMessage
-  });
-  return enrichedResult;
 }
 
 export function executeDispatchRetry(memoryDir, {
@@ -655,7 +584,7 @@ export function executeDispatchRetry(memoryDir, {
   for (const { job, runner, maxRetries } of preparedJobs) {
     const result = runDispatchJob(memoryDir, job, runner, { isolateWorktree, worktreeRoot });
     results.push(withHubLock(memoryDir, "dispatch-retry-outcome", () => (
-      persistDispatchRetryOutcome(memoryDir, job, result, maxRetries)
+      processDispatchJobResult(memoryDir, job, result, { attempt: job.attempt, maxRetries, retry: true })
     )));
   }
   return results;
@@ -845,64 +774,19 @@ export function buildDispatchJobs(memoryDir, { to, project, limit, force, respec
     .filter((item) => item.runnable && item.exitCode === 0)
     .reduce((set, item) => set.add(item.id), new Set());
 
-  // 读取消息并按时间倒序排序（最新的在前），在关闭源过滤前排序以便达到 limit 后提前停止
-  const candidateMessages = snapshot.getRadioMessages()
+  // 读取消息并按时间倒序排序（最新的在前），过滤关闭源后在合并结果上统一应用 limit
+  const allMessages = snapshot.getRadioMessages()
     .filter((message) => project ? message.project === project : true)
     .filter((message) => isDirectDispatchRadioMessage(message, to))
+    .filter((message) => !isRadioLinkedToClosedSource(memoryDir, message, snapshot))
     .sort((a, b) => (b.ts || "").localeCompare(a.ts || ""));
-
-  const hasLimit = limit !== undefined && limit !== null;
-  const selectedMessages = [];
-  if (!hasLimit || limit > 0) {
-    for (const message of candidateMessages) {
-      if (isRadioLinkedToClosedSource(memoryDir, message, snapshot)) {
-        continue;
-      }
-      selectedMessages.push(message);
-      if (hasLimit && selectedMessages.length >= limit) {
-        break;
-      }
-    }
-  }
-
-  // 只取最新的limit条
-  const messages = selectedMessages
-    .flatMap((message) => {
-      const target = resolveAgentTarget(message.to);
-      if (target.kind === "tool" && target.tool === "all") {
-        const tools = ["codex", "gemini", "claude"];
-        return tools
-          .filter((tool) => to ? tool === to : true)
-          .map((tool) => ({
-            id: `radio:${message.id}:${tool}`,
-            kind: "radio",
-            tool: normalizeToolName(tool),
-            project: message.project || "",
-            text: message.text,
-            refId: message.id,
-            thread: message.thread || message.id,
-            roles: []
-          }));
-      }
-      return [{
-        id: `radio:${message.id}`,
-        kind: "radio",
-        tool: target.tool,
-        sessionId: target.sessionId,
-        project: message.project || "",
-        text: message.text,
-        refId: message.id,
-        thread: message.thread || message.id,
-        roles: []
-      }];
-    });
+  const messages = allMessages.map((message) => dispatchJobFromRadioMessage(message));
   const allTasks = snapshot.getTasks();
   const tasks = allTasks
     .filter((task) => !["done", "cancelled", "blocked"].includes(task.status))
     .filter((task) => project ? task.project === project : true)
     .filter((task) => to ? task.assignee === to : Boolean(task.assignee))
     .filter((task) => respectRecipeDependencies ? areTaskRecipeDependenciesSatisfied(task, allTasks) : true)
-    .slice(0, limit)
     .map((task) => dispatchJobFromTask(task));
   return [...messages, ...tasks]
     .filter((job) => job.tool)
@@ -953,13 +837,10 @@ export function rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDep
     if (!isDirectDispatchRadioMessage(message, entry.tool || message.to)) return null;
     if (isRadioLinkedToClosedSource(memoryDir, message, snapshot)) return null;
     return {
-      id: `radio:${message.id}`,
-      kind: "radio",
-      tool: normalizeToolName(entry.tool || message.to),
-      project: message.project || "",
-      text: message.text,
-      refId: message.id,
-      thread: message.thread || message.id,
+      ...dispatchJobFromRadioMessage(message, {
+        tool: entry.tool || "",
+        sessionId: entry.sessionId || ""
+      }),
       gateId: entry.gateId || ""
     };
   }

@@ -160,6 +160,21 @@ export function getRelaySourceKey(entry) {
 // markTimedOutRelayStatuses 仍在调用 —— 属于跑起来才炸 ReferenceError 的死引用。
 // 由 scripts/refactor/check-undefined.mjs 扫出，按 01746a2 的原实现恢复。
 
+export function dispatchJobFromRadioMessage(message, { tool = "", sessionId = "" } = {}) {
+  const target = resolveAgentTarget(message?.to || "");
+  return {
+    id: `radio:${message.id}`,
+    kind: "radio",
+    tool: normalizeToolName(target.tool || tool),
+    sessionId: target.sessionId || sessionId || "",
+    project: message.project || "",
+    text: message.text,
+    refId: message.id,
+    thread: message.thread || message.id,
+    roles: []
+  };
+}
+
 export function dispatchJobFromTask(task) {
   const roles = [];
   if (task.recipeStep?.role) {

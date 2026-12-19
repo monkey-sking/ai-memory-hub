@@ -118,7 +118,7 @@ export function appCommand(argv, deps) {
         return sendStaticFile(res, rawPathname);
       }
       if (req.method === "GET" && url.pathname === "/api/dashboard") {
-        return sendJson(res, dashboardRealtime.getDashboardSnapshot(config.memoryDir));
+        return sendJson(res, await dashboardRealtime.getDashboardSnapshotAsync(config.memoryDir));
       }
       if (req.method === "GET" && url.pathname === "/api/dashboard/overview") {
         return sendJson(res, dashboardRealtime.getDashboardOverview(config.memoryDir));
@@ -560,7 +560,7 @@ export function appCommand(argv, deps) {
         return sendJson(res, dashboardCostSessions.getCostSessions());
       }
       if (req.method === "GET" && url.pathname === "/api/worktrees") {
-        return sendJson(res, dashboardWorktrees.getDashboardWorktrees(config.memoryDir));
+        return sendJson(res, await dashboardWorktrees.getDashboardWorktreesAsync(config.memoryDir));
       }
       if (req.method === "GET" && url.pathname === "/api/collaboration") {
         return sendJson(res, dashboardCollaboration.getDashboardCollaboration(config.memoryDir, url.searchParams.get("actor") || "all"));

@@ -296,13 +296,14 @@ test("dashboard realtime and snapshot API lives outside the CLI entrypoint", asy
 
   assert.match(realtimeModule, /export\s+function\s+createDashboardRealtimeApi/);
   assert.match(realtimeModule, /function\s+getDashboardSnapshot\(/);
+  assert.match(realtimeModule, /async\s+function\s+getDashboardSnapshotAsync\(/);
   assert.match(realtimeModule, /function\s+createDashboardRealtime\(/);
   assert.match(realtimeModule, /function\s+handleIncomingWebSocketData\(/);
   assert.match(realtimeModule, /function\s+sendWebSocketJson\(/);
   assert.match(realtimeModule, /function\s+sendWebSocketFrame\(/);
   assert.match(realtimeModule, /function\s+watchDashboardState\(/);
   assert.match(realtimeModule, /dashboardMemory\.getDashboardMemory\(memoryDir\)/);
-  assert.match(realtimeModule, /snapshot:\s*getDashboardSnapshot\(memoryDir\)/);
+  assert.match(realtimeModule, /await\s+getDashboardSnapshotAsync\(memoryDir\)/);
 });
 
 test("dashboard action route wrappers live outside the CLI entrypoint", async () => {

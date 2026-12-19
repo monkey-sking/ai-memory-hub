@@ -117,17 +117,22 @@ export default function TasksCenter() {
     }
   }, [])
 
-  // Poll while there are active (non-terminal) tasks; cheap read against the hub.
+  const activeCount = tasks.filter(task => {
+    const status = textOf(task.status)
+    return status === 'pending' || status === 'running'
+  }).length
+  const hasActive = activeCount > 0
+
   useEffect(() => {
     void load()
-    const hasActive = tasks.some(task => {
-      const status = textOf(task.status)
-      return status === 'pending' || status === 'running'
-    })
+  }, [load])
+
+  // Poll while there are active (non-terminal) tasks; cheap read against the hub.
+  useEffect(() => {
     if (!hasActive) return
     const timer = window.setInterval(load, 1500)
     return () => window.clearInterval(timer)
-  }, [load, tasks])
+  }, [hasActive, load])
 
   const runStart = async (key: string, fn: () => Promise<unknown>) => {
     if (busy) return
@@ -154,11 +159,6 @@ export default function TasksCenter() {
 
   const cancelTask = (id: string) =>
     runStart(`cancel:${id}`, () => apiPost<AnyRecord>(`/api/background-tasks/${id}/cancel`, {}))
-
-  const activeCount = tasks.filter(task => {
-    const status = textOf(task.status)
-    return status === 'pending' || status === 'running'
-  }).length
 
   return (
     <>

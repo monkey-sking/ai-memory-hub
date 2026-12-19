@@ -55,3 +55,13 @@ test('Memory supersede and radio reply use dedicated APIs', async () => {
   assert.match(radio, /replyTo/);
   assert.match(radio, /thread/);
 });
+
+test('TasksCenter splits mount fetch from conditional active-task polling', async () => {
+  const tasksCenter = await readSource('pages/TasksCenter.tsx');
+  assert.match(tasksCenter, /useEffect\(\(\) => \{\s*void load\(\)\s*\}, \[load\]\)/);
+  assert.match(
+    tasksCenter,
+    /useEffect\(\(\) => \{\s*if \(!hasActive\) return\s*const timer = window\.setInterval\(load, 1500\)\s*return \(\) => window\.clearInterval\(timer\)\s*\}, \[hasActive, load\]\)/
+  );
+  assert.doesNotMatch(tasksCenter, /useEffect\([\s\S]*?,\s*\[[^\]]*\btasks\b[^\]]*\]\)/);
+});

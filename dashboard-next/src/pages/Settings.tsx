@@ -455,7 +455,7 @@ function CollaborationPanel({ language }: { language: AppLanguage }) {
 }
 
 export default function Settings() {
-  const { language } = useOutletContext<AppOutletContext>()
+  const { language, setLanguage } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
   const [settings, setSettings] = useState<AnyRecord>({})
   const [form, setForm] = useState<SettingsForm>(() => createSettingsForm({}))
@@ -495,6 +495,12 @@ export default function Settings() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data load on mount
   useEffect(() => { void load() }, [])
 
+  const [prevShellLanguage, setPrevShellLanguage] = useState<AppLanguage>(language)
+  if (prevShellLanguage !== language) {
+    setPrevShellLanguage(language)
+    setForm(current => (current.language === language ? current : { ...current, language }))
+  }
+
   const saveSettings = async () => {
     setBusy('save')
     setError('')
@@ -502,11 +508,17 @@ export default function Settings() {
     try {
       const result = await apiPost<AnyRecord>('/api/settings', buildSettingsPayload(form, settings, payloadLabels))
       const nextSettings = asRecord(result.settings)
+      let savedLang: AppLanguage = form.language === 'en' ? 'en' : 'zh'
       if (Object.keys(nextSettings).length) {
         setSettings(nextSettings)
-        setForm(createSettingsForm(nextSettings))
+        const nextForm = createSettingsForm(nextSettings)
+        setForm(nextForm)
+        if (nextForm.language === 'en' || nextForm.language === 'zh') {
+          savedLang = nextForm.language
+        }
       }
-      setSuccess(copy.settingsSaved)
+      setLanguage(savedLang)
+      setSuccess(dashboardLabels[savedLang].settingsSaved)
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError))
     } finally {

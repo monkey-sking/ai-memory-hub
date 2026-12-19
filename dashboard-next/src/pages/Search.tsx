@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { RefreshCw, Search as SearchIcon, X } from 'lucide-react'
 import { apiGet, asArray, asRecord, formatDate, formatRelativeTime, numberOf, textOf } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/dashboardCopy'
 import type { AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
@@ -43,11 +44,27 @@ const TYPES = ['all', 'memory', 'task', 'radio', 'workflow'] as const
 const RANGES = ['all', '24h', '7d', '30d', '90d'] as const
 const SORTS = ['relevance', 'newest', 'oldest'] as const
 
-const KIND_LABELS: Record<string, string> = {
-  memory: '记忆',
-  task: '任务',
-  radio: 'Radio',
-  workflow: '工作流'
+const SEARCH_FILTER_DEFAULTS = {
+  q: '',
+  type: 'all',
+  range: 'all',
+  sort: 'relevance',
+  tag: ''
+} as const
+
+const KIND_LABELS: Record<'zh' | 'en', Record<string, string>> = {
+  zh: {
+    memory: '记忆',
+    task: '任务',
+    radio: 'Radio',
+    workflow: '工作流'
+  },
+  en: {
+    memory: 'Memory',
+    task: 'Task',
+    radio: 'Radio',
+    workflow: 'Workflow'
+  }
 }
 
 const KIND_TONE: Record<string, DonutTone> = {
@@ -86,19 +103,36 @@ function activateOnKey(handler: () => void) {
 export default function Search() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
+  const kindLabels = KIND_LABELS[language]
   const title = dashboardTitles[language]['search']
   const subtitle = dashboardSubtitles[language]['search']
 
-  const [query, setQuery] = useState('')
-  const [type, setType] = useState<(typeof TYPES)[number]>('all')
-  const [range, setRange] = useState<(typeof RANGES)[number]>('all')
-  const [sort, setSort] = useState<(typeof SORTS)[number]>('relevance')
-  const [tag, setTag] = useState('')
+  const { values: urlFilters, setFilter, clearFilters } = useUrlFilters(SEARCH_FILTER_DEFAULTS)
+  const query = urlFilters.q
+  const type: (typeof TYPES)[number] = (TYPES as readonly string[]).includes(urlFilters.type)
+    ? (urlFilters.type as (typeof TYPES)[number])
+    : 'all'
+  const range: (typeof RANGES)[number] = (RANGES as readonly string[]).includes(urlFilters.range)
+    ? (urlFilters.range as (typeof RANGES)[number])
+    : 'all'
+  const sort: (typeof SORTS)[number] = (SORTS as readonly string[]).includes(urlFilters.sort)
+    ? (urlFilters.sort as (typeof SORTS)[number])
+    : 'relevance'
+  const tag = urlFilters.tag
+
+  const setQuery = (next: string) => setFilter('q', next)
+  const setType = (next: (typeof TYPES)[number]) => setFilter('type', next)
+  const setRange = (next: (typeof RANGES)[number]) => setFilter('range', next)
+  const setSort = (next: (typeof SORTS)[number]) => setFilter('sort', next)
+  const setTag = (next: string) => setFilter('tag', next)
+
   const [payload, setPayload] = useState<SearchPayload | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [searched, setSearched] = useState(false)
   const [selectedResult, setSelectedResult] = useState<SearchRecord | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const hasMountedRef = useRef(false)
 
   // Facets (`limit=0`) load on mount so the command panel has real options,
   // but they must NOT render as "no results" — before a real query the results
@@ -112,34 +146,53 @@ export default function Search() {
     }
   }, [])
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial facet load on mount
-  useEffect(() => { void loadFacets() }, [loadFacets])
-
   const runSearch = useCallback(async (overrides: Partial<{ query: string; type: string; range: string; sort: string; tag: string }> = {}) => {
     const nextQuery = overrides.query ?? query
     const nextType = overrides.type ?? type
     const nextRange = overrides.range ?? range
     const nextSort = overrides.sort ?? sort
     const nextTag = overrides.tag ?? tag
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
     setSearched(true)
     setError('')
     try {
       const params = new URLSearchParams({ q: nextQuery, type: nextType, range: nextRange, sort: nextSort, tag: nextTag, limit: '80' })
-      setPayload(await apiGet<SearchPayload>(`/api/search?${params.toString()}`))
+      setPayload(await apiGet<SearchPayload>(`/api/search?${params.toString()}`, { signal: controller.signal }))
     } catch (nextError) {
+      if (controller.signal.aborted) return
+      if (nextError instanceof DOMException && nextError.name === 'AbortError') return
       setError(nextError instanceof Error ? nextError.message : String(nextError))
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
     }
   }, [query, type, range, sort, tag])
 
+  const hasUrlFilters = Boolean(query.trim() || type !== 'all' || range !== 'all' || sort !== 'relevance' || tag.trim())
+
+  // On mount (or URL navigation from CommandPalette), auto-run search when URL has active query/filters; otherwise load facets.
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      const timer = window.setTimeout(() => {
+        if (hasUrlFilters) void runSearch()
+        else void loadFacets()
+      }, 0)
+      return () => window.clearTimeout(timer)
+    }
+    if (!hasUrlFilters) return
+    const timer = window.setTimeout(() => {
+      void runSearch()
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [hasUrlFilters, loadFacets, runSearch])
+
+  useEffect(() => () => abortRef.current?.abort(), [])
+
   const clearSearch = () => {
-    setQuery('')
-    setType('all')
-    setRange('all')
-    setSort('relevance')
-    setTag('')
+    clearFilters()
     void runSearch({ query: '', type: 'all', range: 'all', sort: 'relevance', tag: '' })
   }
 
@@ -170,11 +223,11 @@ export default function Search() {
     return (['memory', 'task', 'radio', 'workflow'] as const)
       .filter(kind => (kindCounts[kind] ?? 0) > 0)
       .map(kind => ({
-        label: KIND_LABELS[kind] ?? kind,
+        label: kindLabels[kind] ?? kind,
         value: kindCounts[kind],
         tone: KIND_TONE[kind] ?? 'neutral'
       }))
-  }, [kindCounts])
+  }, [kindCounts, kindLabels])
 
   const groups = useMemo(() => {
     const buckets = new Map<string, SearchRecord[]>()
@@ -236,7 +289,7 @@ export default function Search() {
                     : 'border-line bg-surface-sunk text-ink-2 hover:bg-surface-raised hover:text-ink-1'
                 )}
               >
-                {option === 'all' ? copy.allTypes : KIND_LABELS[option] ?? option}
+                {option === 'all' ? copy.allTypes : kindLabels[option] ?? option}
               </button>
             ))}
             <select
@@ -300,9 +353,9 @@ export default function Search() {
           <MetricGrid>
             <MetricCard label={copy.resultCount} value={formatNumber(payload?.count)} />
             <MetricCard label={copy.elapsed} value={`${formatNumber(payload?.elapsedMs)} ms`} />
-            <MetricCard label={KIND_LABELS.memory} value={kindCounts.memory ?? 0} />
-            <MetricCard label={KIND_LABELS.task} value={kindCounts.task ?? 0} />
-            <MetricCard label={KIND_LABELS.radio} value={kindCounts.radio ?? 0} />
+            <MetricCard label={kindLabels.memory} value={kindCounts.memory ?? 0} />
+            <MetricCard label={kindLabels.task} value={kindCounts.task ?? 0} />
+            <MetricCard label={kindLabels.radio} value={kindCounts.radio ?? 0} />
           </MetricGrid>
 
           <ChartRow

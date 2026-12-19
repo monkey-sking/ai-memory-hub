@@ -53,7 +53,7 @@ function formatRadioReceipt(message: AnyRecord, fallbackTo: string): string {
 }
 
 export default function Chat() {
-  const { language, toggleLanguage } = useOutletContext<AppOutletContext>()
+  const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language].chat
   const t = (zh: string, en: string) => (language === 'zh' ? zh : en)
 
@@ -160,11 +160,6 @@ export default function Chat() {
       <PageHead
         title={copy.title}
         subtitle={copy.subtitle}
-        actions={
-          <Button variant="ghost" onClick={toggleLanguage}>
-            {copy.language}
-          </Button>
-        }
       />
 
       {toolError ? (

@@ -12,6 +12,7 @@ import {
   Upload
 } from 'lucide-react'
 import { apiGet, apiPost, asArray } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import { dashboardLabels } from '../lib/dashboardCopy'
 import { toolDisplayNames } from '../lib/toolMetadata'
 import type { AppOutletContext } from '../lib/i18n'
@@ -43,12 +44,18 @@ const SYNC_TARGETS = ['codex', 'claude', 'gemini', 'opencode', 'antigravity'] as
 /** 32px so the row cannot drift past the 48px toolbar rhythm the shell uses. */
 const rowSelectClass = cn(fieldBaseStyles, 'h-8 w-auto max-w-[220px] px-2 py-0')
 
+const SKILLS_FILTER_DEFAULTS = {
+  q: ''
+} as const
+
 export default function Skills() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
   const [snapshot, setSnapshot] = useState<SkillSnapshot>({})
   const [scan, setScan] = useState<ScanGroup[]>([])
-  const [query, setQuery] = useState('')
+  const { values: urlFilters, setFilter } = useUrlFilters(SKILLS_FILTER_DEFAULTS)
+  const query = urlFilters.q
+  const setQuery = (next: string) => setFilter('q', next)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [credentials, setCredentials] = useState<CredentialProfile[]>([])

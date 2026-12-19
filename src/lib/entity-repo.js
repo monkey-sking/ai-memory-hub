@@ -170,13 +170,21 @@ export function deriveWorkflowStatusFromNodes(nodes) {
   return "open";
 }
 
-export function isRadioLinkedToClosedSource(memoryDir, message) {
-  if (isRadioTargetingClosedSession(memoryDir, message)) return true;
+export function isRadioLinkedToClosedSource(memoryDir, message, snapshot = null) {
+  if (isRadioTargetingClosedSession(memoryDir, message, snapshot)) return true;
   const refs = [message?.thread, message?.replyTo]
     .map((value) => String(value || "").trim())
     .filter(Boolean);
   if (refs.length === 0) {
     return false;
+  }
+  if (snapshot) {
+    const closedTaskIds = snapshot.getClosedTaskIds();
+    if (refs.some((ref) => closedTaskIds.has(ref))) {
+      return true;
+    }
+    const closedWorkflowIds = snapshot.getClosedWorkflowIds();
+    return refs.some((ref) => closedWorkflowIds.has(ref));
   }
   const refSet = new Set(refs);
   const closedTask = readTasks(memoryDir)

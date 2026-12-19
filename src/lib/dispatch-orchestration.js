@@ -35,7 +35,159 @@ import { createTaskNote } from "./entity-index.js";
 import { getToolRunner } from "./runner-core.js";
 import { resolveAgentTarget } from "../agent-wake.js";
 import { writeFileAtomic } from "../atomic-write.js";
-import { appendApprovalGateEvent, appendDispatchLog, countRecentRelayOscillation, readApprovalGates, readDispatchLog, readLatestRelayStatusBySource, readToolDeclarationByTool, withHubLock } from "./io.js";
+import { appendApprovalGateEvent, appendDispatchLog, countRecentRelayOscillation, readApprovalGates, readDispatchLog, readLatestRelayStatusBySource, readSessions, readToolDeclarationByTool, withHubLock } from "./io.js";
+
+export function createDispatchStoreSnapshot(memoryDir) {
+  let sessions = null;
+  let latestSessionById = null;
+
+  let tasks = null;
+  let tasksById = null;
+  let closedTaskIds = null;
+
+  let workflows = null;
+  let workflowsById = null;
+  let closedWorkflowIds = null;
+
+  let radioMessages = null;
+  let radioMessagesById = null;
+
+  function ensureSessions() {
+    if (sessions === null) {
+      sessions = readSessions(memoryDir);
+      latestSessionById = new Map();
+      for (const session of sessions) {
+        const id = session?.id || session?.sessionId;
+        if (id) {
+          latestSessionById.set(id, session);
+        }
+      }
+    }
+  }
+
+  function ensureTasks() {
+    if (tasks === null) {
+      tasks = readTasks(memoryDir);
+      tasksById = new Map();
+      closedTaskIds = new Set();
+      for (const task of tasks) {
+        if (!task?.id) continue;
+        if (!tasksById.has(task.id)) {
+          tasksById.set(task.id, task);
+        }
+        if (isClosedDispatchSourceState(task.status || task.deliveryState)) {
+          closedTaskIds.add(task.id);
+        }
+      }
+    }
+  }
+
+  function ensureWorkflows() {
+    if (workflows === null) {
+      workflows = readWorkflows(memoryDir);
+      workflowsById = new Map();
+      closedWorkflowIds = new Set();
+      for (const workflow of workflows) {
+        if (!workflow?.id) continue;
+        if (!workflowsById.has(workflow.id)) {
+          workflowsById.set(workflow.id, workflow);
+        }
+        if (isClosedDispatchSourceState(workflow.status || workflow.deliveryState)) {
+          closedWorkflowIds.add(workflow.id);
+        }
+      }
+    }
+  }
+
+  function ensureRadioMessages() {
+    if (radioMessages === null) {
+      radioMessages = readRadioMessages(memoryDir);
+      radioMessagesById = new Map();
+      for (const message of radioMessages) {
+        if (message?.id && !radioMessagesById.has(message.id)) {
+          radioMessagesById.set(message.id, message);
+        }
+      }
+    }
+  }
+
+  return {
+    getSessions() {
+      ensureSessions();
+      return sessions;
+    },
+    getLatestSession(sessionId) {
+      if (!sessionId) return null;
+      ensureSessions();
+      return latestSessionById.get(sessionId) || null;
+    },
+    getTasks() {
+      ensureTasks();
+      return tasks;
+    },
+    getTaskById(taskId) {
+      if (!taskId) return null;
+      ensureTasks();
+      return tasksById.get(taskId) || null;
+    },
+    getClosedTaskIds() {
+      ensureTasks();
+      return closedTaskIds;
+    },
+    isTaskClosed(taskId) {
+      if (!taskId) return false;
+      ensureTasks();
+      return closedTaskIds.has(taskId);
+    },
+    setTask(updatedTask) {
+      if (!updatedTask?.id || tasks === null) return;
+      const index = tasks.findIndex((item) => item?.id === updatedTask.id);
+      if (index >= 0) {
+        tasks[index] = updatedTask;
+      } else {
+        tasks.push(updatedTask);
+      }
+      tasksById.set(updatedTask.id, updatedTask);
+      if (isClosedDispatchSourceState(updatedTask.status || updatedTask.deliveryState)) {
+        closedTaskIds.add(updatedTask.id);
+      } else {
+        closedTaskIds.delete(updatedTask.id);
+      }
+    },
+    invalidateTasks() {
+      tasks = null;
+      tasksById = null;
+      closedTaskIds = null;
+    },
+    getWorkflows() {
+      ensureWorkflows();
+      return workflows;
+    },
+    getWorkflowById(workflowId) {
+      if (!workflowId) return null;
+      ensureWorkflows();
+      return workflowsById.get(workflowId) || null;
+    },
+    getClosedWorkflowIds() {
+      ensureWorkflows();
+      return closedWorkflowIds;
+    },
+    isWorkflowClosed(workflowId) {
+      if (!workflowId) return false;
+      ensureWorkflows();
+      return closedWorkflowIds.has(workflowId);
+    },
+    getRadioMessages() {
+      ensureRadioMessages();
+      return radioMessages;
+    },
+    getRadioMessageById(messageId) {
+      if (!messageId) return null;
+      ensureRadioMessages();
+      return radioMessagesById.get(messageId) || null;
+    }
+  };
+}
 
 const RESEARCH_REPORTS_DIR = "research-reports";
 // Oscillation: N consecutive failed attempts with an identical (exitCode, error)
@@ -509,15 +661,16 @@ export function executeDispatchRetry(memoryDir, {
   return results;
 }
 
-function markTimedOutRelayStatuses(memoryDir, { to = "", project = "", now = Date.now() } = {}) {
+export function markTimedOutRelayStatuses(memoryDir, { to = "", project = "", now = Date.now() } = {}) {
   const timedOutEntries = Object.values(readLatestRelayStatusBySource(memoryDir))
     .filter((entry) => to ? entry.tool === to : true)
     .filter((entry) => project ? entry.project === project : true)
     .filter((entry) => isRelayTimedOut(entry, now));
   const results = [];
+  const snapshot = timedOutEntries.length > 0 ? createDispatchStoreSnapshot(memoryDir) : null;
 
   for (const entry of timedOutEntries) {
-    const job = rebuildDispatchJobFromRelay(memoryDir, entry) || dispatchJobFromRelayEntry(entry);
+    const job = rebuildDispatchJobFromRelay(memoryDir, entry, { snapshot }) || dispatchJobFromRelayEntry(entry);
     if (!job?.refId) {
       continue;
     }
@@ -573,7 +726,10 @@ function markTimedOutRelayStatuses(memoryDir, { to = "", project = "", now = Dat
       statusRadioId: statusMessage?.id || ""
     };
     appendDispatchLog(memoryDir, enrichedResult);
-    applyDispatchOutcome(memoryDir, job, enrichedResult, state, { statusMessage });
+    const updatedTask = applyDispatchOutcome(memoryDir, job, enrichedResult, state, { statusMessage });
+    if (updatedTask && snapshot) {
+      snapshot.setTask(updatedTask);
+    }
     results.push(enrichedResult);
   }
 
@@ -682,22 +838,35 @@ function writeDispatchReportIfUseful(memoryDir, job, result, relayState) {
   return relativePath.replace(/\\/g, "/");
 }
 
-function buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipeDependencies = false }) {
+export function buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipeDependencies = false }) {
+  const snapshot = createDispatchStoreSnapshot(memoryDir);
   const relayState = readLatestRelayStatusBySource(memoryDir);
   const dispatched = force ? new Set() : readDispatchLog(memoryDir)
     .filter((item) => item.runnable && item.exitCode === 0)
     .reduce((set, item) => set.add(item.id), new Set());
 
-  // 读取消息并按时间倒序排序（最新的在前）
-  const allMessages = readRadioMessages(memoryDir)
+  // 读取消息并按时间倒序排序（最新的在前），在关闭源过滤前排序以便达到 limit 后提前停止
+  const candidateMessages = snapshot.getRadioMessages()
     .filter((message) => project ? message.project === project : true)
     .filter((message) => isDirectDispatchRadioMessage(message, to))
-    .filter((message) => !isRadioLinkedToClosedSource(memoryDir, message))
     .sort((a, b) => (b.ts || "").localeCompare(a.ts || ""));
 
+  const hasLimit = limit !== undefined && limit !== null;
+  const selectedMessages = [];
+  if (!hasLimit || limit > 0) {
+    for (const message of candidateMessages) {
+      if (isRadioLinkedToClosedSource(memoryDir, message, snapshot)) {
+        continue;
+      }
+      selectedMessages.push(message);
+      if (hasLimit && selectedMessages.length >= limit) {
+        break;
+      }
+    }
+  }
+
   // 只取最新的limit条
-  const messages = allMessages
-    .slice(0, limit)
+  const messages = selectedMessages
     .flatMap((message) => {
       const target = resolveAgentTarget(message.to);
       if (target.kind === "tool" && target.tool === "all") {
@@ -727,7 +896,7 @@ function buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipe
         roles: []
       }];
     });
-  const allTasks = readTasks(memoryDir);
+  const allTasks = snapshot.getTasks();
   const tasks = allTasks
     .filter((task) => !["done", "cancelled", "blocked"].includes(task.status))
     .filter((task) => project ? task.project === project : true)
@@ -742,7 +911,7 @@ function buildDispatchJobs(memoryDir, { to, project, limit, force, respectRecipe
     .slice(0, limit);
 }
 
-function buildRetryDispatchJobs(memoryDir, relayState, { to, project, limit, respectRecipeDependencies = false }) {
+export function buildRetryDispatchJobs(memoryDir, relayState, { to, project, limit, respectRecipeDependencies = false }) {
   const now = Date.now();
   const candidates = Object.values(relayState)
     .filter((entry) => isRelayRetryCandidate(entry, now))
@@ -750,29 +919,39 @@ function buildRetryDispatchJobs(memoryDir, relayState, { to, project, limit, res
     .filter((entry) => to ? entry.tool === to : true)
     .filter((entry) => project ? entry.project === project : true);
 
-  return candidates
-    .map((entry) => {
-      const job = rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDependencies });
-      const maxRetries = getDispatchJobMaxRetries(job, entry.maxRetries);
-      if (!job || !shouldRetryJob(job) || Number(entry.attempt || 0) >= maxRetries) {
-        return null;
-      }
-      return {
-        ...job,
-        attempt: Number(entry.attempt || 0) + 1,
-        maxRetries
-      };
-    })
-    .filter(Boolean)
-    .slice(0, limit);
+  const hasLimit = limit !== undefined && limit !== null;
+  if (hasLimit && limit <= 0) {
+    return [];
+  }
+
+  const snapshot = candidates.length > 0 ? createDispatchStoreSnapshot(memoryDir) : null;
+  const jobs = [];
+  for (const entry of candidates) {
+    const job = rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDependencies, snapshot });
+    const maxRetries = getDispatchJobMaxRetries(job, entry.maxRetries);
+    if (!job || !shouldRetryJob(job) || Number(entry.attempt || 0) >= maxRetries) {
+      continue;
+    }
+    jobs.push({
+      ...job,
+      attempt: Number(entry.attempt || 0) + 1,
+      maxRetries
+    });
+    if (hasLimit && jobs.length >= limit) {
+      break;
+    }
+  }
+  return jobs;
 }
 
-export function rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDependencies = false } = {}) {
+export function rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDependencies = false, snapshot = null } = {}) {
   if (entry.sourceKind === "radio") {
-    const message = readRadioMessages(memoryDir).find((item) => item.id === entry.sourceId);
+    const message = snapshot
+      ? snapshot.getRadioMessageById(entry.sourceId)
+      : readRadioMessages(memoryDir).find((item) => item.id === entry.sourceId);
     if (!message) return null;
     if (!isDirectDispatchRadioMessage(message, entry.tool || message.to)) return null;
-    if (isRadioLinkedToClosedSource(memoryDir, message)) return null;
+    if (isRadioLinkedToClosedSource(memoryDir, message, snapshot)) return null;
     return {
       id: `radio:${message.id}`,
       kind: "radio",
@@ -785,18 +964,22 @@ export function rebuildDispatchJobFromRelay(memoryDir, entry, { respectRecipeDep
     };
   }
   if (entry.sourceKind === "task") {
-    const tasks = readTasks(memoryDir);
-    const task = tasks.find((item) => item.id === entry.sourceId);
+    const tasks = snapshot ? null : readTasks(memoryDir);
+    const task = snapshot
+      ? snapshot.getTaskById(entry.sourceId)
+      : tasks.find((item) => item.id === entry.sourceId);
     if (!task) return null;
     if (isClosedDispatchSourceState(task.status || task.deliveryState)) return null;
-    if (respectRecipeDependencies && !areTaskRecipeDependenciesSatisfied(task, tasks)) return null;
+    if (respectRecipeDependencies && !areTaskRecipeDependenciesSatisfied(task, snapshot ? snapshot.getTasks() : tasks)) return null;
     return {
       ...dispatchJobFromTask(task),
       gateId: entry.gateId || ""
     };
   }
   if (entry.sourceKind === "workflow") {
-    const workflow = readWorkflows(memoryDir).find((item) => item.id === entry.sourceId);
+    const workflow = snapshot
+      ? snapshot.getWorkflowById(entry.sourceId)
+      : readWorkflows(memoryDir).find((item) => item.id === entry.sourceId);
     if (!workflow) return null;
     if (isClosedDispatchSourceState(workflow.status || workflow.deliveryState)) return null;
     return {

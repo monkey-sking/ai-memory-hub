@@ -1125,10 +1125,12 @@ export function resolveCredentialEnvironment(memoryDir, references = []) {
   return env;
 }
 
-export function isRadioTargetingClosedSession(memoryDir, message) {
+export function isRadioTargetingClosedSession(memoryDir, message, snapshot = null) {
   const target = resolveAgentTarget(message?.to || "");
   if (target.kind !== "session" || !target.sessionId) return false;
-  const latest = [...readSessions(memoryDir)].reverse().find((session) => (session.id || session.sessionId) === target.sessionId);
+  const latest = snapshot
+    ? snapshot.getLatestSession(target.sessionId)
+    : [...readSessions(memoryDir)].reverse().find((session) => (session.id || session.sessionId) === target.sessionId);
   const state = String(latest?.state || latest?.status || "").trim().toLowerCase();
   return ["completed", "delivered", "done", "cancelled", "blocked", "failed", "stale", "dead", "abandoned"].includes(state);
 }

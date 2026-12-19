@@ -106,13 +106,22 @@ export function readRadioCursor(memoryDir, consumer) {
   }
 }
 
-export function writeRadioCursor(memoryDir, consumer, lastMessageId, processedIds) {
+export function writeRadioCursor(memoryDir, consumer, lastMessageId, processedIds = []) {
   const file = getRadioCursorFile(memoryDir, consumer);
   ensureDir(path.dirname(file));
+  const existing = readRadioCursor(memoryDir, consumer);
+  const incoming = Array.isArray(processedIds) ? processedIds : [];
+  const merged = [];
+  const seen = new Set();
+  for (const id of [...existing.processedIds, ...incoming]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    merged.push(id);
+  }
   const cursor = {
     consumer: consumer || "all",
     lastMessageId,
-    processedIds: processedIds.slice(-50),
+    processedIds: merged.slice(-50),
     updatedAt: new Date().toISOString()
   };
   writeFileAtomic(file, JSON.stringify(cursor, null, 2), "utf8");

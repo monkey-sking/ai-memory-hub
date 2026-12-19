@@ -56,6 +56,65 @@ test('Memory supersede and radio reply use dedicated APIs', async () => {
   assert.match(radio, /thread/);
 });
 
+test('Dashboard color tokens and primitives meet WCAG 2.2 AA contrast targets', async () => {
+  const css = await readSource('index.css');
+  const button = await readSource('components/ui/button.tsx');
+  const chartRow = await readSource('components/ds/ChartRow.tsx');
+  const filterBar = await readSource('components/shell/FilterBar.tsx');
+  const statusTabs = await readSource('components/shell/StatusTabs.tsx');
+  const sectionTabs = await readSource('components/ds/SectionTabs.tsx');
+  const layout = await readSource('components/Layout.tsx');
+
+  assert.match(css, /--color-accent-fg:\s*#ffffff;/);
+  assert.match(css, /--color-accent-foreground:\s*var\(--color-accent-text\);/);
+  assert.match(css, /--color-danger:\s*#d6322f;/);
+  assert.match(css, /--color-ink-4:\s*#636b68;/);
+
+  assert.match(button, /active:text-accent-text/);
+  assert.doesNotMatch(chartRow, /text-ink-5/);
+  assert.doesNotMatch(filterBar, /text-accent-hover/);
+  assert.doesNotMatch(statusTabs, /text-accent-hover/);
+  assert.doesNotMatch(sectionTabs, /text-accent-hover/);
+  assert.doesNotMatch(layout, /text-ink-5/);
+});
+
+test('Dashboard shell and pages expose keyboard, ARIA, label, title, and live region semantics', async () => {
+  const sectionTabs = await readSource('components/ds/SectionTabs.tsx');
+  const layout = await readSource('components/Layout.tsx');
+  const toastStack = await readSource('components/ToastStack.tsx');
+  const chat = await readSource('pages/Chat.tsx');
+  const memory = await readSource('pages/Memory.tsx');
+  const roles = await readSource('pages/Roles.tsx');
+  const dataPort = await readSource('pages/DataPort.tsx');
+
+  assert.match(sectionTabs, /role="tablist"/);
+  assert.match(sectionTabs, /role="tab"/);
+  assert.match(sectionTabs, /aria-selected=/);
+  assert.match(sectionTabs, /ArrowRight/);
+  assert.match(sectionTabs, /ArrowLeft/);
+
+  assert.match(layout, /document\.title\s*=/);
+  assert.match(layout, /aria-label=\{text\.breadcrumb\}/);
+  assert.match(layout, /aria-label=\{text\.toggleDensity\}/);
+  assert.match(layout, /text\.switchToLight/);
+
+  assert.doesNotMatch(toastStack, /className="contents"/);
+  assert.match(toastStack, /role="status"/);
+  assert.match(toastStack, /role="alert"/);
+
+  assert.match(chat, /role="log"/);
+  assert.match(chat, /aria-live="polite"/);
+  assert.match(chat, /aria-relevant="additions text"/);
+
+  assert.match(memory, /<button[\s\S]*?type="button"[\s\S]*?setSelected\(record\)/);
+  assert.match(roles, /useId\(\)/);
+  assert.match(roles, /htmlFor=/);
+  assert.match(roles, /aria-describedby=/);
+  assert.match(dataPort, /useId\(\)/);
+  assert.match(dataPort, /htmlFor=\{fileInputId\}/);
+  assert.match(dataPort, /htmlFor=\{bundleInputId\}/);
+});
+
 test('TasksCenter splits mount fetch from conditional active-task polling', async () => {
   const tasksCenter = await readSource('pages/TasksCenter.tsx');
   assert.match(tasksCenter, /useEffect\(\(\) => \{\s*void load\(\)\s*\}, \[load\]\)/);

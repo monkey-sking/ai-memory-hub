@@ -82,14 +82,14 @@ export function LineChart({ series, xLabels, yLabels, peakAt, peakLabel, height 
         ) : null}
       </svg>
       {yLabels ? (
-        <div className="absolute bottom-[26px] left-1.5 top-[14px] flex flex-col justify-between font-mono text-[10px] text-ink-5">
+        <div className="absolute bottom-[26px] left-1.5 top-[14px] flex flex-col justify-between font-mono text-[10px] text-ink-3">
           {yLabels.map((l, i) => (
             <span key={i}>{l}</span>
           ))}
         </div>
       ) : null}
       {xLabels ? (
-        <div className="absolute inset-x-10 bottom-1.5 flex justify-between font-mono text-[10px] text-ink-5">
+        <div className="absolute inset-x-10 bottom-1.5 flex justify-between font-mono text-[10px] text-ink-3">
           {xLabels.map((l, i) => (
             <span key={i}>{l}</span>
           ))}

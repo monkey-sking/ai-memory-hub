@@ -1,7 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
+
+let DatabaseSync = null;
+try {
+  const mod = await import("node:sqlite");
+  DatabaseSync = mod.DatabaseSync;
+} catch {
+  DatabaseSync = null;
+}
 import { normalizeMcpServer } from "./extension-registry.js";
 import { parseToml, stringifyToml, TOMLError } from "./toml-lite.js";
 
@@ -82,6 +89,9 @@ function readCcSwitchMcp(app, homeDir) {
   const dbPath = ccSwitchDbPath(homeDir);
   const enabledColumn = "enabled_" + app;
   if (!existsSync(dbPath)) return { records: [], diagnostics: [] };
+  if (!DatabaseSync) {
+    return { records: [], diagnostics: [{ level: "warn", message: "node:sqlite is unavailable; skipping cc-switch MCP database.", path: dbPath }] };
+  }
   try {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {

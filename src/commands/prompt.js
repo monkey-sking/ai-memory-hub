@@ -6,8 +6,15 @@
 // giant file's function-hoisting collisions — same DI pattern as commands/events.js.
 import path from "node:path";
 import fs from "node:fs";
-import nunjucks from "nunjucks";
 import { positionalArgs, getOption, createId, ensureDir } from "../lib/cli.js";
+
+let nunjucks = null;
+try {
+  const mod = await import("nunjucks");
+  nunjucks = mod.default || mod;
+} catch {
+  nunjucks = null;
+}
 import { readEvents } from "../lib/io.js";
 import { normalizePrompt } from "../lib/entity-models.js";
 import { writeFileAtomic } from "../atomic-write.js";
@@ -113,6 +120,9 @@ function deletePrompt(memoryDir, id) {
 }
 
 function renderPrompt(template, variables) {
+  if (!nunjucks) {
+    throw new Error("Template rendering requires the 'nunjucks' package.");
+  }
   const env = new nunjucks.Environment();
   try {
     return env.renderString(template, variables || {});

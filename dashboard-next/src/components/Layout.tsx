@@ -117,9 +117,33 @@ const navGroups: NavGroup[] = [
   }
 ]
 
+const APP_NAME = 'AI Memory Hub'
+
 const copy = {
-  zh: { skip: '跳到主要内容', openNav: '打开导航', search: '搜索记忆、工具、任务…', health: '系统状态' },
-  en: { skip: 'Skip to main content', openNav: 'Open navigation', search: 'Search memory, tools, tasks…', health: 'System status' }
+  zh: {
+    skip: '跳到主要内容',
+    openNav: '打开导航',
+    breadcrumb: '面包屑导航',
+    search: '搜索记忆、工具、任务…',
+    health: '系统状态',
+    toggleDensity: '切换密度',
+    densityCompact: '紧凑',
+    densityComfortable: '宽松',
+    switchToLight: '切换到浅色',
+    switchToDark: '切换到深色'
+  },
+  en: {
+    skip: 'Skip to main content',
+    openNav: 'Open navigation',
+    breadcrumb: 'Breadcrumb',
+    search: 'Search memory, tools, tasks…',
+    health: 'System status',
+    toggleDensity: 'Toggle density',
+    densityCompact: 'Compact',
+    densityComfortable: 'Comfortable',
+    switchToLight: 'Switch to light theme',
+    switchToDark: 'Switch to dark theme'
+  }
 } as const
 
 type HealthTone = 'success' | 'warning' | 'error' | 'unknown'
@@ -177,7 +201,7 @@ export default function Layout() {
 
   // Real system health → topbar light (no fabricated status).
   const loadHealth = useCallback(() => {
-    apiGet<{ status?: string; ok?: boolean }>('/api/health')
+    apiGet<{ status?: string; ok?: boolean }>('/api/health/ping')
       .then(payload => {
         const s = String(payload.status ?? '').toLowerCase()
         if (s.includes('degraded') || s.includes('warn')) setHealth({ tone: 'warning', label: '降级' })
@@ -207,14 +231,18 @@ export default function Layout() {
   const text = copy[language]
   const pageTitle = useMemo(() => {
     const match = navGroups.flatMap(group => group.items).find(item => item.to === pathname)
-    return match ? match.label[language] : text.skip
-  }, [pathname, language, text.skip])
+    return match ? match.label[language] : APP_NAME
+  }, [pathname, language])
   const pageGroup = useMemo(() => {
     for (const group of navGroups) {
       if (group.items.some(item => item.to === pathname)) return group.label[language]
     }
     return ''
   }, [pathname, language])
+
+  useEffect(() => {
+    document.title = pageTitle === APP_NAME ? APP_NAME : `${pageTitle} · ${APP_NAME}`
+  }, [pageTitle, pathname, language])
 
   const outletContext: AppOutletContext = useMemo(
     () => ({ language, toggleLanguage }),
@@ -248,7 +276,7 @@ export default function Layout() {
               <Menu className="size-4" aria-hidden="true" />
             </button>
 
-            <nav aria-label={text.openNav} className="flex min-w-0 items-center gap-1.5 text-[13px]">
+            <nav aria-label={text.breadcrumb} className="flex min-w-0 items-center gap-1.5 text-[13px]">
               {pageGroup ? <span className="shrink-0 text-ink-3">{pageGroup}</span> : null}
               {pageGroup ? <ChevronRight className="size-3.5 shrink-0 text-ink-4" aria-hidden="true" /> : null}
               <span className="min-w-0 truncate font-medium text-ink-1">{pageTitle}</span>
@@ -262,7 +290,7 @@ export default function Layout() {
                 aria-label={text.search}
                 className="h-[var(--control-h)] w-full rounded-sm border border-line bg-surface-sunk pl-8 pr-16 text-[13px] text-ink-1 placeholder:text-ink-4 focus:border-accent-base focus:shadow-focus"
               />
-              <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-xs border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-5">⌘K</kbd>
+              <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-xs border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-3">⌘K</kbd>
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -282,9 +310,9 @@ export default function Layout() {
               <button
                 type="button"
                 className="hub-icon-btn grid"
-                aria-label="切换密度"
+                aria-label={text.toggleDensity}
                 aria-pressed={density === 'comfortable'}
-                title={density === 'comfortable' ? '紧凑' : '宽松'}
+                title={density === 'comfortable' ? text.densityCompact : text.densityComfortable}
                 onClick={toggleDensity}
               >
                 <Gauge className="size-4" aria-hidden="true" />
@@ -293,7 +321,8 @@ export default function Layout() {
               <button
                 type="button"
                 className="hub-icon-btn grid"
-                aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'}
+                aria-label={theme === 'dark' ? text.switchToLight : text.switchToDark}
+                title={theme === 'dark' ? text.switchToLight : text.switchToDark}
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               >
                 {theme === 'dark' ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}

@@ -45,7 +45,7 @@ export type StatusTabsProps = SingleStatusTabsProps | MultiStatusTabsProps
 
 const toneChip: Record<StatusTabTone, string> = {
   neutral: 'bg-surface-sunk text-ink-2',
-  accent: 'bg-accent-tint-2 text-accent-hover',
+  accent: 'bg-accent-tint-2 text-accent-text',
   success: 'bg-success-tint text-success-text',
   warning: 'bg-warning-tint text-warning-text',
   danger: 'bg-danger-tint text-danger-text',
@@ -126,13 +126,13 @@ function StatusTabs(props: StatusTabsProps) {
             ? cn(
                 '-mb-px border-b-2 focus-visible:rounded-t-sm',
                 selected
-                  ? 'border-accent-base font-semibold text-accent-hover'
+                  ? 'border-accent-base font-semibold text-accent-text'
                   : 'border-transparent font-medium text-ink-2 hover:border-line-strong hover:text-ink'
               )
             : cn(
                 'rounded-md focus-visible:rounded-md',
                 selected
-                  ? 'bg-accent-tint font-semibold text-accent-hover'
+                  ? 'bg-accent-tint font-semibold text-accent-text'
                   : 'font-medium text-ink-2 hover:bg-surface-sunk hover:text-ink'
               )
         )}

@@ -1,11 +1,14 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-// Requires the hub to run with `node --experimental-sqlite` (the dashboard
-// start script already does). On SQLite-backed runners we read their native
-// session databases directly. If the flag is absent this import throws at
-// module load time, so keep the hub launched with --experimental-sqlite.
-import sqlite3 from "node:sqlite"
+// On SQLite-backed runners we read their native session databases directly.
+// Gate on availability so the CLI starts cleanly even when node:sqlite is absent.
+let sqlite3 = null
+try {
+  sqlite3 = await import("node:sqlite")
+} catch {
+  sqlite3 = null
+}
 
 /**
  * Cost & Sessions collector.
@@ -417,6 +420,9 @@ function parseOpenCodeSqlite(home, agent) {
           : "未检测到 mimocode 会话数据库（本机未运行过 mimocode 或路径不同）"
     }
   }
+  if (!sqlite3?.DatabaseSync) {
+    return { available: false, reason: "当前 Node.js 环境不支持 node:sqlite" }
+  }
   let db
   try {
     db = new sqlite3.DatabaseSync("file:" + dbPath + "?mode=ro", { readonly: true })
@@ -708,7 +714,7 @@ function readAntigravityConversations(home) {
       if (e.isFile() && e.name.endsWith(".db")) dbs.push(path.join(dir, e.name))
     }
   }
-  if (!dbs.length) return { sessions: [], lastActiveIso: "" }
+  if (!dbs.length || !sqlite3?.DatabaseSync) return { sessions: [], lastActiveIso: "" }
   if (dbs.length > 600) dbs.length = 600 // bound work on very large installs
 
   const sessions = []

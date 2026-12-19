@@ -7,7 +7,7 @@ import { MODEL_CACHE_STALE_MS } from "../lib/constants.js";
 export function modelsCommand(argv, deps) {
   const config = deps.loadConfig();
   deps.ensureHub(config.memoryDir);
-  const tool = getOption(argv, "--tool") || getOption(argv, "--to") || positionalArgs(argv)[0] || "";
+  const tool = getOption(argv, "--tool") || getOption(argv, "--to") || positionalArgs(argv, { booleanFlags: ["--refresh", "--fetch"] })[0] || "";
   const refresh = hasFlag(argv, "--refresh") || hasFlag(argv, "--fetch");
   if (refresh) {
     deps.refreshModelsIfStale(config.memoryDir, { tool, force: true });

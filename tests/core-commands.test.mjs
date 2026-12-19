@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { readAgentById, readRadioCursor, writeRadioCursor } from "../src/lib/io.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(repoRoot, "src", "index.js");
@@ -2141,5 +2142,153 @@ test("search --json emits a strict JSON array while default stays human-readable
       parsed.some((r) => (r.content || r.text || "").includes(marker)),
       "search --json result should contain the marker"
     );
+  });
+});
+
+test("radio list --consumer --limit --ack paginates oldest unread batches and retains processedIds", async () => {
+  await withHub(async (memoryDir) => {
+    for (let i = 1; i <= 5; i += 1) {
+      await appendJsonl(path.join(memoryDir, "radio", "messages.jsonl"), {
+        id: `radio-msg-${i}`,
+        ts: `2026-06-15T00:00:0${i}.000Z`,
+        from: "codex",
+        to: "claude",
+        type: "note",
+        text: `Message ${i}`,
+        project: "ai-memory-hub"
+      });
+    }
+
+    // Non-consumer radio list preserves newest-first window behavior.
+    const nonConsumer = parseJson(runCli(memoryDir, ["radio", "list", "--limit", "2"]));
+    assert.deepEqual(nonConsumer.map((m) => m.id), ["radio-msg-4", "radio-msg-5"]);
+
+    // Non-positive limits are rejected.
+    const zeroLimit = runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "0", "--ack"]);
+    assert.notEqual(zeroLimit.status, 0);
+    assert.match(zeroLimit.stderr || zeroLimit.stdout, /--limit must be a positive integer/);
+
+    const negLimit = runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "-2", "--ack"]);
+    assert.notEqual(negLimit.status, 0);
+    assert.match(negLimit.stderr || negLimit.stdout, /--limit must be a positive integer/);
+
+    // Consumer paginates chronologically across overflow unread messages.
+    const page1 = parseJson(runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "2", "--ack"]));
+    assert.deepEqual(page1.map((m) => m.id), ["radio-msg-1", "radio-msg-2"]);
+    let cursor = readRadioCursor(memoryDir, "claude");
+    assert.equal(cursor.lastMessageId, "radio-msg-2");
+    assert.deepEqual(cursor.processedIds, ["radio-msg-1", "radio-msg-2"]);
+
+    const page2 = parseJson(runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "2", "--ack"]));
+    assert.deepEqual(page2.map((m) => m.id), ["radio-msg-3", "radio-msg-4"]);
+    cursor = readRadioCursor(memoryDir, "claude");
+    assert.equal(cursor.lastMessageId, "radio-msg-4");
+    assert.deepEqual(cursor.processedIds, ["radio-msg-1", "radio-msg-2", "radio-msg-3", "radio-msg-4"]);
+
+    const page3 = parseJson(runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "2", "--ack"]));
+    assert.deepEqual(page3.map((m) => m.id), ["radio-msg-5"]);
+    cursor = readRadioCursor(memoryDir, "claude");
+    assert.equal(cursor.lastMessageId, "radio-msg-5");
+    assert.deepEqual(cursor.processedIds, ["radio-msg-1", "radio-msg-2", "radio-msg-3", "radio-msg-4", "radio-msg-5"]);
+
+    const page4 = parseJson(runCli(memoryDir, ["radio", "list", "--consumer", "claude", "--limit", "2", "--ack"]));
+    assert.deepEqual(page4, []);
+  });
+});
+
+test("writeRadioCursor merges and deduplicates processedIds in chronological order capped at 50", async () => {
+  await withHub(async (memoryDir) => {
+    const firstBatch = Array.from({ length: 40 }, (_, idx) => `id-${idx + 1}`);
+    writeRadioCursor(memoryDir, "worker-a", "id-40", firstBatch);
+
+    // Overlap last 5 IDs and add 15 new IDs -> 55 unique IDs total, retaining newest 50 (id-6..id-55).
+    const secondBatch = Array.from({ length: 20 }, (_, idx) => `id-${idx + 36}`);
+    writeRadioCursor(memoryDir, "worker-a", "id-55", secondBatch);
+
+    const cursor = readRadioCursor(memoryDir, "worker-a");
+    assert.equal(cursor.lastMessageId, "id-55");
+    assert.equal(cursor.processedIds.length, 50);
+    assert.equal(cursor.processedIds[0], "id-6");
+    assert.equal(cursor.processedIds[49], "id-55");
+    assert.equal(new Set(cursor.processedIds).size, 50);
+  });
+});
+
+test("task claim enforces active ownership and closed-status guards while supporting renewal and stale takeover", async () => {
+  await withHub(async (memoryDir) => {
+    const task = parseJson(runCli(memoryDir, [
+      "task", "add", "Guarded claim task", "--from", "codex", "--project", "ai-memory-hub"
+    ]));
+
+    // 1. Fresh claim on open task succeeds with accurate note.
+    const fresh = parseJson(runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "codex"]));
+    assert.equal(fresh.status, "claimed");
+    assert.equal(fresh.assignee, "codex");
+    assert.equal(fresh.notes.at(-1).text, "Claimed by codex.");
+    assert.equal(readAgentById(memoryDir, "codex")?.status, "busy");
+
+    const radioAfterFresh = await readJsonl(path.join(memoryDir, "radio", "messages.jsonl"));
+    const freshBroadcastCount = radioAfterFresh.length;
+
+    // 2. Active claim by another agent is rejected without side effects.
+    const stealAttempt = runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "claude"]);
+    assert.notEqual(stealAttempt.status, 0);
+    assert.match(stealAttempt.stderr || stealAttempt.stdout, /already claimed by codex/);
+    const radioAfterSteal = await readJsonl(path.join(memoryDir, "radio", "messages.jsonl"));
+    assert.equal(radioAfterSteal.length, freshBroadcastCount);
+    assert.equal(readAgentById(memoryDir, "claude"), null);
+
+    // 3. Same-assignee renewal on non-stale claim succeeds with renewal note.
+    const renewed = parseJson(runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "codex"]));
+    assert.equal(renewed.status, "claimed");
+    assert.equal(renewed.assignee, "codex");
+    assert.equal(renewed.notes.at(-1).text, "Claim renewed by codex.");
+
+    // 4. Stale claim takeover releases expired claim, records accurate note, and idles stale assignee.
+    const expiredRecord = {
+      ...renewed,
+      claimExpiresAt: "2020-01-01T00:00:00.000Z",
+      updatedAt: "2020-01-01T00:00:00.000Z"
+    };
+    await appendJsonl(path.join(memoryDir, "tasks", "events.jsonl"), {
+      id: "test-stale-claim-expiry",
+      schemaVersion: 1,
+      ts: new Date().toISOString(),
+      source: "test",
+      entity: "task",
+      action: "upsert",
+      type: "task.upsert",
+      entityId: task.id,
+      reason: "test:expire-claim",
+      record: expiredRecord
+    });
+
+    const takeover = parseJson(runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "claude"]));
+    assert.equal(takeover.status, "claimed");
+    assert.equal(takeover.assignee, "claude");
+    assert.equal(takeover.lastAssignee, "codex");
+    assert.ok(takeover.notes.some((n) => n.text === "Claim auto-released (TTL expired)."));
+    assert.match(takeover.notes.at(-1).text, /Re-claimed by claude \(previous claim by codex expired\/released\)\./);
+    assert.equal(readAgentById(memoryDir, "claude")?.status, "busy");
+    assert.equal(readAgentById(memoryDir, "codex")?.status, "idle");
+
+    // 5. Reject claims on in_progress, done, and cancelled tasks.
+    parseJson(runCli(memoryDir, ["task", "status", "--id", task.id, "--status", "in_progress", "--by", "claude"]));
+    const inProgressClaim = runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "codex"]);
+    assert.notEqual(inProgressClaim.status, 0);
+    assert.match(inProgressClaim.stderr || inProgressClaim.stdout, /task is in_progress/);
+
+    parseJson(runCli(memoryDir, ["task", "status", "--id", task.id, "--status", "done", "--by", "claude"]));
+    const doneClaim = runCli(memoryDir, ["task", "claim", "--id", task.id, "--by", "codex"]);
+    assert.notEqual(doneClaim.status, 0);
+    assert.match(doneClaim.stderr || doneClaim.stdout, /task is done/);
+
+    const cancelledTask = parseJson(runCli(memoryDir, [
+      "task", "add", "Cancelled claim task", "--from", "codex", "--project", "ai-memory-hub"
+    ]));
+    parseJson(runCli(memoryDir, ["task", "status", "--id", cancelledTask.id, "--status", "cancelled", "--by", "codex"]));
+    const cancelledClaim = runCli(memoryDir, ["task", "claim", "--id", cancelledTask.id, "--by", "claude"]);
+    assert.notEqual(cancelledClaim.status, 0);
+    assert.match(cancelledClaim.stderr || cancelledClaim.stdout, /task is cancelled/);
   });
 });

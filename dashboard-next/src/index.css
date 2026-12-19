@@ -111,6 +111,7 @@
   --color-accent-solid-hover: #8275f6;
   /* Text ON a step-3 tint — light indigo so it clears AA on the dark tint. */
   --color-accent-text: #b7afff;
+  --color-accent-fg: #ffffff;
 
   /* ---- Focus (indigo) ------------------------------------------------- */
   --color-focus: #6e5ef2;
@@ -140,7 +141,7 @@
 
   --color-danger-tint: rgb(248 81 73 / 0.12);
   --color-danger-line: #f85149;
-  --color-danger: #f85149;
+  --color-danger: #d6322f;
   --color-danger-text: #ff7b72;
   --color-danger-solid: #f85149;
   --color-danger-hover: #da3633;
@@ -166,7 +167,7 @@
   --color-muted: var(--color-surface-sunk);
   --color-muted-foreground: var(--color-ink-3);
   --color-accent: var(--color-accent-tint);
-  --color-accent-foreground: var(--color-accent-hover);
+  --color-accent-foreground: var(--color-accent-text);
   --color-destructive: var(--color-danger);
   --color-destructive-foreground: #ffffff;
   --color-border: var(--color-line);
@@ -331,7 +332,7 @@
   --color-ink: #131c1b;
   --color-ink-2: #4a5654;
   --color-ink-3: #5f6563;
-  --color-ink-4: #7c8481;
+  --color-ink-4: #636b68;
   --color-ink-5: #868e8b;
   --color-fill: #eef1f0;
   --color-fill-hover: #e6e9e8;

@@ -6,6 +6,7 @@ import {
   ensureDir,
   getOption,
   hasFlag,
+  hasOption,
   parsePositiveIntegerOption,
   positionalArgs,
 } from "../lib/cli.js";
@@ -13,13 +14,17 @@ import { readEvents } from "../lib/io.js";
 import { isMemoryFleeting, normalizeMemoryKind, normalizeMemoryProject } from "../lib/memory-normalize.js";
 import { scanNativeMemorySources } from "../lib/native-memory-scan.js";
 import { auditMemories } from "../memory-audit.js";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 // memory command cluster. Cross-cutting helpers injected via deps so this
 // module never imports src/index.js (keeps the dependency graph acyclic).
+
+function runGit(dir, args) {
+  return execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+}
 
 export function memoryVersionCommand(argv, deps) {
   const action = argv[0] || "status";
@@ -36,18 +41,18 @@ export function memoryVersionStatusCommand(argv, deps) {
   const config = deps.loadConfig();
   deps.ensureHub(config.memoryDir);
   try {
-
     const dir = config.memoryDir;
-    const isRepo = execSync("git rev-parse --is-inside-work-tree", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const isRepo = runGit(dir, ["rev-parse", "--is-inside-work-tree"]).trim();
     if (isRepo !== "true") {
       console.log(JSON.stringify({ gitRepo: false, message: "Memory dir is not a Git repo. Run: git init in " + dir }));
       return;
     }
-    const head = execSync("git rev-parse HEAD", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-    const status = execSync("git status --porcelain", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    const head = runGit(dir, ["rev-parse", "HEAD"]).trim();
+    const status = runGit(dir, ["status", "--porcelain"]).trim();
     console.log(JSON.stringify({ gitRepo: true, head, hasChanges: status.length > 0, changedFiles: status.split("\n").filter(Boolean).length }));
   } catch (e) {
     console.log(JSON.stringify({ gitRepo: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -57,14 +62,14 @@ export function memoryVersionCommitCommand(argv, deps) {
   deps.ensureHub(config.memoryDir);
   const message = getOption(argv, "--message") || positionalArgs(argv).join(" ") || "AMH memory snapshot";
   try {
-
     const dir = config.memoryDir;
-    execSync("git add -A", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-    const result = execSync("git commit -m " + JSON.stringify(message), { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-    const head = execSync("git rev-parse HEAD", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+    runGit(dir, ["add", "-A"]);
+    runGit(dir, ["commit", "-m", message]).trim();
+    const head = runGit(dir, ["rev-parse", "HEAD"]).trim();
     console.log(JSON.stringify({ ok: true, commit: head, message }));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -76,14 +81,18 @@ export function memoryVersionRollbackCommand(argv, deps) {
   if (!target) {
     throw new Error("Usage: ai-memory-hub memory version rollback --to <commit-hash>");
   }
+  if (target.startsWith("-")) {
+    throw new Error("Invalid rollback target: must not start with '-'");
+  }
   try {
-
     const dir = config.memoryDir;
-    execSync("git stash", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-    execSync("git checkout " + target + " -- .", { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+    runGit(dir, ["rev-parse", "--verify", "--end-of-options", `${target}^{commit}`]);
+    runGit(dir, ["stash"]);
+    runGit(dir, ["checkout", target, "--", "."]);
     console.log(JSON.stringify({ ok: true, rolledBackTo: target, message: "Memory rolled back. Stashed changes can be recovered." }));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -91,18 +100,20 @@ export function memoryVersionRollbackCommand(argv, deps) {
 export function memoryVersionLogCommand(argv, deps) {
   const config = deps.loadConfig();
   deps.ensureHub(config.memoryDir);
-  const limit = getOption(argv, "--limit") || "10";
+  const limit = hasOption(argv, "--limit")
+    ? parsePositiveIntegerOption(getOption(argv, "--limit"), "--limit")
+    : 10;
   try {
-
     const dir = config.memoryDir;
-    const log = execSync("git log --oneline -" + limit, { cwd: dir, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-    const lines = log.split("\n").map(line => {
+    const log = runGit(dir, ["log", "--oneline", "-" + String(limit)]).trim();
+    const lines = log ? log.split("\n").map(line => {
       const [hash, ...msgParts] = line.split(" ");
       return { commit: hash, message: msgParts.join(" ") };
-    });
+    }) : [];
     console.log(JSON.stringify(lines, null, 2));
   } catch (e) {
     console.log(JSON.stringify({ error: e.message }));
+    process.exitCode = 1;
   }
 }
 

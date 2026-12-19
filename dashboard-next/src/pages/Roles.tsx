@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { Bot, Crown, Pencil, Plus, RefreshCw, Shield, Trash2, Users, X } from 'lucide-react'
 import { apiDelete, apiGet, apiPost, asArray, formatRelativeTime, numberOf, textOf, type AnyRecord } from '../lib/api'
@@ -53,6 +53,7 @@ function RoleFormDialog({
   onSubmit: (data: RoleFormData) => Promise<void>
 }) {
   const isEdit = !!initial
+  const fieldId = useId()
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -99,21 +100,21 @@ function RoleFormDialog({
         <DialogBody>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? 'ID' : 'ID'}</label>
-              <Input value={id} onChange={e => setId(e.target.value)} placeholder="product-manager" disabled={isEdit} />
-              <span className="text-xs text-ink-4">{zh ? '唯一标识，创建后不可修改' : 'Unique identifier, cannot change after creation'}</span>
+              <label htmlFor={`${fieldId}-id`} className="text-sm font-medium text-ink">{zh ? 'ID' : 'ID'}</label>
+              <Input id={`${fieldId}-id`} aria-describedby={`${fieldId}-id-hint`} value={id} onChange={e => setId(e.target.value)} placeholder="product-manager" disabled={isEdit} />
+              <span id={`${fieldId}-id-hint`} className="text-xs text-ink-4">{zh ? '唯一标识，创建后不可修改' : 'Unique identifier, cannot change after creation'}</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
-              <Input value={name} onChange={e => setName(e.target.value)} placeholder={zh ? '产品经理' : 'Product Manager'} />
+              <label htmlFor={`${fieldId}-name`} className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
+              <Input id={`${fieldId}-name`} value={name} onChange={e => setName(e.target.value)} placeholder={zh ? '产品经理' : 'Product Manager'} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '描述' : 'Description'}</label>
-              <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder={zh ? '角色职责说明' : 'Role description'} />
+              <label htmlFor={`${fieldId}-desc`} className="text-sm font-medium text-ink">{zh ? '描述' : 'Description'}</label>
+              <Textarea id={`${fieldId}-desc`} value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder={zh ? '角色职责说明' : 'Role description'} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '权限（逗号分隔）' : 'Permissions (comma-separated)'}</label>
-              <Input value={permissions} onChange={e => setPermissions(e.target.value)} placeholder="task.create, spec.write" />
+              <label htmlFor={`${fieldId}-perms`} className="text-sm font-medium text-ink">{zh ? '权限（逗号分隔）' : 'Permissions (comma-separated)'}</label>
+              <Input id={`${fieldId}-perms`} value={permissions} onChange={e => setPermissions(e.target.value)} placeholder="task.create, spec.write" />
             </div>
             {err ? <AlertBanner title={err} tone="error" /> : null}
           </div>
@@ -145,6 +146,7 @@ function TeamFormDialog({
   onSubmit: (data: TeamFormData) => Promise<void>
 }) {
   const isEdit = !!initial
+  const fieldId = useId()
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -184,17 +186,17 @@ function TeamFormDialog({
         <DialogBody>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">ID</label>
-              <Input value={id} onChange={e => setId(e.target.value)} placeholder="core-team" disabled={isEdit} />
-              <span className="text-xs text-ink-4">{zh ? '唯一标识，创建后不可修改' : 'Unique identifier, cannot change after creation'}</span>
+              <label htmlFor={`${fieldId}-id`} className="text-sm font-medium text-ink">ID</label>
+              <Input id={`${fieldId}-id`} aria-describedby={`${fieldId}-id-hint`} value={id} onChange={e => setId(e.target.value)} placeholder="core-team" disabled={isEdit} />
+              <span id={`${fieldId}-id-hint`} className="text-xs text-ink-4">{zh ? '唯一标识，创建后不可修改' : 'Unique identifier, cannot change after creation'}</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
-              <Input value={name} onChange={e => setName(e.target.value)} placeholder={zh ? '核心团队' : 'Core Team'} />
+              <label htmlFor={`${fieldId}-name`} className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
+              <Input id={`${fieldId}-name`} value={name} onChange={e => setName(e.target.value)} placeholder={zh ? '核心团队' : 'Core Team'} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '描述' : 'Description'}</label>
-              <Textarea value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder={zh ? '团队说明' : 'Team description'} />
+              <label htmlFor={`${fieldId}-desc`} className="text-sm font-medium text-ink">{zh ? '描述' : 'Description'}</label>
+              <Textarea id={`${fieldId}-desc`} value={description} onChange={e => setDescription(e.target.value)} rows={2} placeholder={zh ? '团队说明' : 'Team description'} />
             </div>
             {err ? <AlertBanner title={err} tone="error" /> : null}
           </div>
@@ -223,6 +225,7 @@ function AgentEditDialog({
   language: 'zh' | 'en'
   onSubmit: (data: { id: string; name: string; persona: string; bio: string }) => Promise<void>
 }) {
+  const fieldId = useId()
   const [name, setName] = useState('')
   const [persona, setPersona] = useState('')
   const [bio, setBio] = useState('')
@@ -262,27 +265,30 @@ function AgentEditDialog({
         <DialogBody>
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
-              <Input value={name} onChange={e => setName(e.target.value)} />
+              <label htmlFor={`${fieldId}-name`} className="text-sm font-medium text-ink">{zh ? '名称' : 'Name'}</label>
+              <Input id={`${fieldId}-name`} value={name} onChange={e => setName(e.target.value)} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">
+              <label htmlFor={`${fieldId}-persona`} className="text-sm font-medium text-ink">
                 {zh ? '提示词（Persona）' : 'Persona / System Prompt'}
               </label>
               <Textarea
+                id={`${fieldId}-persona`}
+                aria-describedby={`${fieldId}-persona-hint`}
                 value={persona}
                 onChange={e => setPersona(e.target.value)}
                 rows={6}
                 placeholder={zh ? '设定这个 agent 的角色定位、行为准则、语气风格……' : 'Define this agent\'s role, behavior, tone...'}
                 className="font-mono text-sm"
               />
-              <span className="text-xs text-ink-4">
+              <span id={`${fieldId}-persona-hint`} className="text-xs text-ink-4">
                 {zh ? 'agent 执行任务时读取的提示词' : 'System prompt the agent uses when executing tasks'}
               </span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-ink">{zh ? '简介（Bio）' : 'Bio'}</label>
+              <label htmlFor={`${fieldId}-bio`} className="text-sm font-medium text-ink">{zh ? '简介（Bio）' : 'Bio'}</label>
               <Textarea
+                id={`${fieldId}-bio`}
                 value={bio}
                 onChange={e => setBio(e.target.value)}
                 rows={2}
@@ -605,8 +611,8 @@ export default function Roles() {
                           <span className="text-xs text-ink-4">{labels.noBindings}</span>
                         )}
                       </div>
-                      <button onClick={() => setAgentDialog({ open: true, agent })}
-                        className="shrink-0 rounded-md p-1.5 text-ink-4 hover:bg-surface-sunk hover:text-ink" title={labels.edit}>
+                      <button type="button" onClick={() => setAgentDialog({ open: true, agent })}
+                        className="shrink-0 rounded-md p-1.5 text-ink-4 hover:bg-surface-sunk hover:text-ink" aria-label={labels.edit} title={labels.edit}>
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                       <span className="hidden shrink-0 text-xs text-ink-4 lg:inline">
@@ -665,6 +671,7 @@ export default function Roles() {
               {/* add member */}
               <div className="flex items-center gap-2">
                 <select
+                  aria-label={labels.selectAgent}
                   value={memberAgentId}
                   onChange={e => setMemberAgentId(e.target.value)}
                   className="flex-1 rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink"
@@ -688,8 +695,8 @@ export default function Roles() {
                         <Bot className="h-3.5 w-3.5 text-ink-4" />
                         <span className="text-sm text-ink">{mid}</span>
                       </div>
-                      <button onClick={() => teamMemberMgr && handleRemoveMember(textOf(teamMemberMgr.id, ''), mid)}
-                        className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-danger" title={labels.removeMember}>
+                      <button type="button" onClick={() => teamMemberMgr && handleRemoveMember(textOf(teamMemberMgr.id, ''), mid)}
+                        className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-danger" aria-label={labels.removeMember} title={labels.removeMember}>
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>

@@ -4,14 +4,16 @@ Place this file at `~/.hermes/AGENTS.md` or merge into your existing one.
 
 ## ai-memory-hub 集成
 
+{{SHARED_SKILL_LAYER}}
+
 ### Memory 读写
 
-写入持久记忆到共享收件箱：
-```json
-{"source":"hermes","text":"memory content","metadata":{"kind":"preference|project|workflow|correction"}}
-```
+遵循上方 `Shared Skill Layer` 的启动与持久记忆写入规则（使用 `ai-memory-hub record` + `ai-memory-hub sync`，不要直接编辑 JSONL 或快照文件）：
 
-追加到 `~/.ai-memory/inbox/events.jsonl`，由 30 分钟一次的 cron 自动同步。
+```bash
+ai-memory-hub record "memory content" --source hermes --kind preference|project|workflow|correction
+ai-memory-hub sync
+```
 
 ### 任务管理
 
@@ -79,14 +81,9 @@ hermes cron create --schedule "every 30m" \
 cd /opt/homebrew/bin && ./ai-memory-hub sync 2>/dev/null
 ```
 
-### 共享记忆快照
+### 共享记忆检索
 
-读取当前快照：
-```bash
-cat ~/.ai-memory/MEMORY.md
-```
-
-通过 ai-memory-hub 搜索：
+遵循上方 `Shared Skill Layer`，会话启动优先读取 `{{MEMORY_DIR}}/BOOTSTRAP.md`，按需通过 `ai-memory-hub search` 检索：
 ```bash
 ai-memory-hub search <query> --limit 10
 ```

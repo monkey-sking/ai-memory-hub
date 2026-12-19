@@ -5,6 +5,8 @@ import {
   ensureDir,
   getOption,
   hasFlag,
+  hasOption,
+  parsePositiveIntegerOption,
   positionalArgs,
 } from "../lib/cli.js";
 import { normalizeProjectLabel } from "../lib/project-resolver.js";
@@ -58,15 +60,17 @@ export function radioSendCommand(argv, deps) {
 export function radioListCommand(argv, deps) {
   const config = deps.loadConfig();
   deps.ensureHub(config.memoryDir);
-  const limit = Number(getOption(argv, "--limit") || 20);
+  const limit = hasOption(argv, "--limit")
+    ? parsePositiveIntegerOption(getOption(argv, "--limit"), "--limit")
+    : 20;
   const consumer = getOption(argv, "--consumer");
   const ack = hasFlag(argv, "--ack");
   if (consumer) {
     const unread = deps.getUnreadRadioMessages(config.memoryDir, consumer);
-    const window = unread.slice(-limit);
+    const window = unread.slice(0, limit);
     if (ack && window.length > 0) {
       const lastId = window[window.length - 1].id;
-      deps.writeRadioCursor(config.memoryDir, consumer, lastId, unread.map((m) => m.id));
+      deps.writeRadioCursor(config.memoryDir, consumer, lastId, window.map((m) => m.id));
     }
     console.log(JSON.stringify(window, null, 2));
     return;

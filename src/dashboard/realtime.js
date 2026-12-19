@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  extractWebSocketToken,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteFetch,
+  isValidSessionToken
+} from "../lib/dashboard-security.js";
 
 export function createDashboardRealtimeApi({
   dashboardBackups,
@@ -18,7 +25,7 @@ export function createDashboardRealtimeApi({
   dashboardWorkflows,
   getStatusObject
 }) {
-  function getDashboardSnapshot(memoryDir) {
+  function buildDashboardSnapshot(memoryDir, worktrees) {
     return {
       type: "snapshot",
       ts: new Date().toISOString(),
@@ -31,12 +38,23 @@ export function createDashboardRealtimeApi({
       dispatch: dashboardDispatch.getDashboardDispatch(memoryDir),
       agentSessions: dashboardAgentSessions.getDashboardAgentSessions(memoryDir),
       collaboration: dashboardCollaboration.getDashboardCollaboration(memoryDir),
-      worktrees: dashboardWorktrees.getDashboardWorktrees(memoryDir),
+      worktrees,
       metrics: dashboardMetrics.calculateMetrics(memoryDir),
       tools: dashboardTools.getDashboardTools(memoryDir),
       backups: dashboardBackups.getDashboardBackups(memoryDir),
       settings: dashboardSettings.getDashboardSettings()
     };
+  }
+
+  function getDashboardSnapshot(memoryDir) {
+    return buildDashboardSnapshot(memoryDir, dashboardWorktrees.getDashboardWorktrees(memoryDir));
+  }
+
+  async function getDashboardSnapshotAsync(memoryDir) {
+    const worktrees = typeof dashboardWorktrees.getDashboardWorktreesAsync === "function"
+      ? await dashboardWorktrees.getDashboardWorktreesAsync(memoryDir)
+      : dashboardWorktrees.getDashboardWorktrees(memoryDir);
+    return buildDashboardSnapshot(memoryDir, worktrees);
   }
 
   function getDashboardOverview(memoryDir) {
@@ -51,7 +69,8 @@ export function createDashboardRealtimeApi({
       agentSessions: { agentSessions: (agentSessions.agentSessions || []).slice(0, 12) }
     };
   }
-  function createDashboardRealtime(memoryDir) {
+  function createDashboardRealtime(memoryDir, options = {}) {
+    const sessionToken = typeof options.sessionToken === "string" ? options.sessionToken : "";
     const clients = new Set();
     let sequence = 0;
     const heartbeat = setInterval(() => {
@@ -61,42 +80,72 @@ export function createDashboardRealtimeApi({
     }, 30000);
     heartbeat.unref?.();
 
+    function rejectUpgrade(socket, statusLine) {
+      socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+    }
+
     function handleUpgrade(req, socket, host, port) {
       let url;
       try {
         const hostPort = `${host}:${port}`;
         url = new URL(req.url || "/", `${"http:"}//${hostPort}`);
       } catch {
-        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "400 Bad Request");
         return;
       }
 
       if (url.pathname !== "/ws") {
-        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "404 Not Found");
         return;
       }
 
-      const key = req.headers["sec-websocket-key"];
-      const upgrade = String(req.headers.upgrade || "").toLowerCase();
+      if (!isAllowedHost(req.headers?.host, host, port)) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      if (req.headers?.origin !== undefined && !isAllowedOrigin(req.headers.origin, host, port)) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      if (isCrossSiteFetch(req.headers?.["sec-fetch-site"])) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      let matchedProtocol = "";
+      if (sessionToken) {
+        const extracted = extractWebSocketToken(req, url);
+        if (!isValidSessionToken(extracted.token, sessionToken)) {
+          rejectUpgrade(socket, "401 Unauthorized");
+          return;
+        }
+        matchedProtocol = extracted.matchedProtocol;
+      }
+
+      const key = req.headers?.["sec-websocket-key"];
+      const upgrade = String(req.headers?.upgrade || "").toLowerCase();
       if (upgrade !== "websocket" || !key || Array.isArray(key)) {
-        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "400 Bad Request");
         return;
       }
 
       const accept = crypto.createHash("sha1")
         .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
         .digest("base64");
-      socket.write([
+      const responseHeaders = [
         "HTTP/1.1 101 Switching Protocols",
         "Upgrade: websocket",
         "Connection: Upgrade",
-        `Sec-WebSocket-Accept: ${accept}`,
-        "",
-        ""
-      ].join("\r\n"));
+        `Sec-WebSocket-Accept: ${accept}`
+      ];
+      if (matchedProtocol) {
+        responseHeaders.push(`Sec-WebSocket-Protocol: ${matchedProtocol}`);
+      }
+      responseHeaders.push("", "");
+      socket.write(responseHeaders.join("\r\n"));
 
       const client = { socket };
       clients.add(client);
@@ -113,22 +162,62 @@ export function createDashboardRealtimeApi({
       });
     }
 
+    let broadcastInFlight = null;
+    let pendingBroadcastReason = null;
+    let closed = false;
+
     function broadcastSnapshot(reason = "change") {
-      if (clients.size === 0) {
-        return;
+      if (closed || clients.size === 0) {
+        return Promise.resolve();
       }
-      const message = {
-        type: "snapshot",
-        sequence: ++sequence,
-        reason,
-        snapshot: getDashboardSnapshot(memoryDir)
+      if (broadcastInFlight) {
+        pendingBroadcastReason = reason || pendingBroadcastReason || "change";
+        return broadcastInFlight;
+      }
+
+      const run = async (initialReason) => {
+        let nextReason = initialReason;
+        try {
+          while (nextReason !== null && !closed && clients.size > 0) {
+            const currentReason = nextReason;
+            nextReason = null;
+            const snapshot = await getDashboardSnapshotAsync(memoryDir);
+            if (closed || clients.size === 0) {
+              break;
+            }
+            const message = {
+              type: "snapshot",
+              sequence: ++sequence,
+              reason: currentReason,
+              snapshot
+            };
+            for (const client of [...clients]) {
+              sendWebSocketJson(client, message);
+            }
+            if (pendingBroadcastReason !== null) {
+              nextReason = pendingBroadcastReason;
+              pendingBroadcastReason = null;
+            }
+          }
+        } catch {
+          // Swallow broadcast refresh failures so background triggers never cause unhandled rejections.
+        } finally {
+          broadcastInFlight = null;
+          if (pendingBroadcastReason !== null && !closed && clients.size > 0) {
+            const followUp = pendingBroadcastReason;
+            pendingBroadcastReason = null;
+            void broadcastSnapshot(followUp);
+          }
+        }
       };
-      for (const client of [...clients]) {
-        sendWebSocketJson(client, message);
-      }
+
+      broadcastInFlight = run(reason || "change");
+      return broadcastInFlight;
     }
 
     function close() {
+      closed = true;
+      pendingBroadcastReason = null;
       clearInterval(heartbeat);
       for (const client of [...clients]) {
         try {
@@ -292,6 +381,7 @@ export function createDashboardRealtimeApi({
   return {
     createDashboardRealtime,
     getDashboardSnapshot,
+    getDashboardSnapshotAsync,
     getDashboardOverview,
     watchDashboardState
   };

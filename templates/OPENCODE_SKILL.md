@@ -17,23 +17,7 @@ Use the local shared memory directory as the durable cross-assistant memory hub:
 
 ## Shared AI Memory
 
-At the start of a relevant session, read `{{MEMORY_DIR}}/MEMORY.md` if it exists and use it as durable user/project context.
-
-When you learn a durable preference, project fact, workflow rule, or long-lived correction, append one JSON line to `{{MEMORY_DIR}}/inbox/events.jsonl`:
-
-```json
-{"source":"opencode","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}
-```
-
-Do not edit `{{MEMORY_DIR}}/memories/ledger.jsonl` or `{{MEMORY_DIR}}/MEMORY.md` directly. These are managed by `ai-memory-hub`.
-
-After appending a durable memory event, run this when command execution is available:
-
-```bash
-ai-memory-hub sync
-```
-
-If command execution is not available, the local watcher will index it later.
+Follow the `Shared Skill Layer` above for session startup (`BOOTSTRAP.md` / `ai-memory-hub search`) and durable memory writes (`ai-memory-hub record` + `ai-memory-hub sync`).
 
 Only save durable facts. Do not save secrets, API keys, one-off commands, or transient chat details.
 

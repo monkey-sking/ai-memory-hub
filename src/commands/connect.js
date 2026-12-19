@@ -71,7 +71,9 @@ export function connectStatusCommand(argv, deps) {
 }
 
 export async function connectSendCommand(argv, defaultType, deps) {
-  const text = getOption(argv, "--text") || positionalArgs(argv).join(" ").trim();
+  const text = getOption(argv, "--text") || positionalArgs(argv, {
+    booleanFlags: ["--task", "--create-task", "--run", "--force", "--isolate-worktree"]
+  }).join(" ").trim();
   if (!text) {
     throw new Error("Usage: ai-memory-hub connect request --from <tool> --to codex --project <project> --text <message> [--task] [--run]");
   }

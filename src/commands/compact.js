@@ -26,7 +26,14 @@ import zlib from "node:zlib";
 import { getOption, hasFlag, parsePositiveIntegerOption, positionalArgs } from "../lib/cli.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { withHubLock } from "../lib/io.js";
-import { getEntityEventsFile, getEntityProjectionFile, readEntityEvents, replayEntityEvents, materializeEntityProjection } from "../lib/entity-store.js";
+import {
+  getEntityEventsFile,
+  getEntityProjectionFile,
+  readEntityEvents,
+  replayEntityEvents,
+  materializeEntityProjection,
+  refreshEntityProjectionCheckpoint
+} from "../lib/entity-store.js";
 import { mirrorSync } from "../sqlite-dualwrite.js";
 import {
   getProjectEventStoreDefinition,
@@ -225,6 +232,7 @@ function applyEntity(config, name, definition, planned, { keepArchive }) {
     keptEvents: planned.keptEvents,
     droppedEvents: planned.droppedEvents
   });
+  refreshEntityProjectionCheckpoint(config.memoryDir, definition);
 
   return { lock, archived, records: records.length, projectionRewritten };
 }
@@ -249,7 +257,7 @@ export function compactCommand(argv, deps) {
   const defs = entityDefinitions();
   // `positionalArgs` is accepted but unused today; kept so a stray entity name
   // like `amh compact task` errors loudly rather than being silently ignored.
-  const stray = positionalArgs(argv);
+  const stray = positionalArgs(argv, { booleanFlags: ["--apply", "--auto", "--no-archive", "--no-backup"] });
   if (stray.length > 0) {
     throw new Error(`Unexpected argument "${stray[0]}". Use --entity ${Object.keys(defs).join("|")}|all.`);
   }

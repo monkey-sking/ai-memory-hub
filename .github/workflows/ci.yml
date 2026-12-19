@@ -15,6 +15,7 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix dashboard-next
       - run: node scripts/check-public-repo-boundary.js
+      - run: npm run check:docs
       - run: npm run build:dashboard
       - name: Run tests
         shell: bash

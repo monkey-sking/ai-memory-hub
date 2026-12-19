@@ -1,6 +1,7 @@
 // 从 src/index.js 下沉的通用工具函数（v3.0 重构 P0-2）。
 // 这些函数不依赖 index.js 内部的任何其他符号，可安全复用。
 
+import crypto from "node:crypto";
 import { createId, hasOwnField, isPlainObject } from "./cli.js";
 import { normalizeGithubLinks } from "../github-links.js";
 import { normalizePriority, normalizeProject, normalizeQualityGate, normalizeWorkflowRole, RECIPE_GATE_STRING_ARRAY_FIELDS, RECIPE_GATE_FIELDS } from "./entity-models.js";
@@ -16,7 +17,10 @@ export function relayFailureFingerprint(exitCode, lastError) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 500);
-  return createId(`relay-fp:${exitCode ?? "null"}:${normalizedError}`);
+  return crypto.createHash("sha256")
+    .update(`relay-fp:${exitCode ?? "null"}:${normalizedError}`)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 export function createSkillDelta({ tool, section, original, proposed, reason, createdBy }) {

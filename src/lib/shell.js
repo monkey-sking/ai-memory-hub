@@ -3,8 +3,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { buildWorktreeSnapshot } from "../worktree-snapshot.js";
+
+export const WORKTREE_LOG_LIMIT = 20;
+export const WORKTREE_LOG_FORMAT = "%H%x09%h%x09%an%x09%aI%x09%s";
+export const WORKTREE_LOG_ARGS = ["log", "-n", String(WORKTREE_LOG_LIMIT), `--format=${WORKTREE_LOG_FORMAT}`];
 
 export function quoteWindowsCmdArg(value) {
   const text = String(value ?? "");
@@ -149,14 +153,23 @@ export function buildWindowsCmdLine(command, args = []) {
   return [command, ...(args || [])].map(quoteWindowsCmdArg).join(" ");
 }
 
+let cachedGitProcessCommand = null;
+
 export function resolveGitProcessCommand() {
   const override = String(process.env.AI_MEMORY_HUB_GIT_COMMAND || "").trim();
+  const pathEnv = String(process.env.PATH || "");
+  const cacheKey = `${override}\0${pathEnv}`;
+  if (cachedGitProcessCommand && cachedGitProcessCommand.key === cacheKey) {
+    return cachedGitProcessCommand.value;
+  }
   const command = override || resolveCommandPaths("git")
     .find((file) => classifyCommandPath(file) !== "powershell-shim") || "git";
-  return {
+  const value = Object.freeze({
     command,
     usesShell: shouldUseShellForCommand(command)
-  };
+  });
+  cachedGitProcessCommand = { key: cacheKey, value };
+  return value;
 }
 
 export function commandExists(commandName) {
@@ -230,11 +243,126 @@ export function runProcess(command, args, options = {}) {
   return output;
 }
 
+export function runProcessAsync(command, args = [], options = {}) {
+  const normalizedArgs = Array.isArray(args) ? args : [];
+  const useWindowsShellLauncher = process.platform === "win32" && options.shell;
+  const spawnCommand = useWindowsShellLauncher ? buildWindowsCmdLine(command, normalizedArgs) : command;
+  const spawnArgs = useWindowsShellLauncher ? [] : normalizedArgs;
+  const formattedCommand = `${command} ${normalizedArgs.map(quoteShellArg).join(" ")}`;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let stdout = "";
+    let stderr = "";
+    let child;
+
+    try {
+      child = spawn(spawnCommand, spawnArgs, {
+        windowsHide: true,
+        shell: Boolean(options.shell),
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } catch (error) {
+      const output = {
+        ok: false,
+        exitCode: 1,
+        stdout: "",
+        stderr: error?.message || "",
+        command: formattedCommand
+      };
+      if (options.allowFailure) {
+        resolve(output);
+      } else {
+        reject(new Error(`${command} failed (${output.exitCode}): ${output.stderr}`.trim()));
+      }
+      return;
+    }
+
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk;
+    });
+
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      const output = {
+        ok: false,
+        exitCode: 1,
+        stdout,
+        stderr: stderr || error?.message || "",
+        command: formattedCommand
+      };
+      if (options.allowFailure) {
+        resolve(output);
+      } else {
+        reject(new Error(`${command} failed (${output.exitCode}): ${output.stderr || output.stdout}`.trim()));
+      }
+    });
+
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      const output = {
+        ok: code === 0,
+        exitCode: code ?? 1,
+        stdout,
+        stderr,
+        command: formattedCommand
+      };
+      if (!output.ok && !options.allowFailure) {
+        reject(new Error(`${command} failed (${output.exitCode}): ${output.stderr || output.stdout}`.trim()));
+        return;
+      }
+      resolve(output);
+    });
+  });
+}
+
 export function runGitCommand(repoDir, args, options = {}) {
   const git = resolveGitProcessCommand();
   return runProcess(git.command, ["-C", repoDir, ...args], {
     ...options,
     shell: git.usesShell
+  });
+}
+
+export const DEFAULT_GIT_CONCURRENCY = 4;
+
+function createConcurrencyLimiter(limit) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= limit || queue.length === 0) return;
+    active += 1;
+    const { fn, resolve, reject } = queue.shift();
+    Promise.resolve()
+      .then(fn)
+      .then(resolve, reject)
+      .finally(() => {
+        active -= 1;
+        next();
+      });
+  };
+  return (fn) => new Promise((resolve, reject) => {
+    queue.push({ fn, resolve, reject });
+    next();
+  });
+}
+
+const limitGitSubprocess = createConcurrencyLimiter(DEFAULT_GIT_CONCURRENCY);
+
+export function runGitCommandAsync(repoDir, args, options = {}) {
+  return limitGitSubprocess(() => {
+    const git = resolveGitProcessCommand();
+    return runProcessAsync(git.command, ["-C", repoDir, ...args], {
+      ...options,
+      shell: git.usesShell
+    });
   });
 }
 
@@ -286,12 +414,64 @@ export function resolveGitRepositoryRoot(startDir) {
   return path.resolve(root);
 }
 
+export async function collectDashboardWorktreeAsync(worktree, options = {}) {
+  if (!worktree?.path) {
+    return { ...(worktree || {}), exists: false, diffStatus: "", diffStat: "", log: "" };
+  }
+  const accessFn = typeof options.access === "function" ? options.access : fs.promises.access;
+  let exists = false;
+  try {
+    await accessFn(worktree.path);
+    exists = true;
+  } catch {
+    exists = false;
+  }
+  if (!exists) {
+    return { ...worktree, exists: false, diffStatus: "", diffStat: "", log: "" };
+  }
+  if (worktree.enabled === false) {
+    return {
+      ...worktree,
+      exists: true,
+      dirty: Boolean(worktree.hasChanges),
+      diffStatus: worktree.diffStatus || "",
+      diffStat: worktree.diffStat || "",
+      log: ""
+    };
+  }
+  const runGitAsync = typeof options.runGitAsync === "function" ? options.runGitAsync : runGitCommandAsync;
+  const [headResult, statusResult, diffStatResult, logResult] = await Promise.all([
+    runGitAsync(worktree.path, ["rev-parse", "HEAD"], { allowFailure: true }),
+    runGitAsync(worktree.path, ["status", "--short"], { allowFailure: true }),
+    runGitAsync(worktree.path, ["diff", "--stat"], { allowFailure: true }),
+    runGitAsync(worktree.path, WORKTREE_LOG_ARGS, { allowFailure: true })
+  ]);
+  const head = String(headResult?.stdout || "").trim() || worktree.head || "";
+  const status = String(statusResult?.stdout || "").trim();
+  const diffStat = String(diffStatResult?.stdout || "").trim();
+  const log = String(logResult?.stdout || "");
+  const hasChanges = Boolean(status || diffStat);
+  return {
+    ...worktree,
+    exists: true,
+    head,
+    diffStatus: status,
+    diffStat,
+    log,
+    hasChanges,
+    dirty: hasChanges
+  };
+}
+
 export function snapshotDashboardWorktree(worktree) {
   if (!worktree?.path || !fs.existsSync(worktree.path)) {
     return buildWorktreeSnapshot(worktree, { exists: false });
   }
   return buildWorktreeSnapshot(worktree, {
     exists: true,
-    runGit: (command) => runGitCommand(worktree.path, command.split(" "), { allowFailure: true }).stdout
+    runGit: (command) => {
+      const args = command === "log" ? WORKTREE_LOG_ARGS : command.split(" ");
+      return runGitCommand(worktree.path, args, { allowFailure: true }).stdout;
+    }
   });
 }

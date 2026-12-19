@@ -272,20 +272,25 @@ test("GET /api/fts returns only active corrections and excludes all inactive lif
     });
 
     const base = `http://127.0.0.1:${port}`;
-    let ready = false;
+    let token = "";
     for (let i = 0; i < 50; i++) {
       try {
-        const r = await fetch(`${base}/api/fts?type=memory&kind=correction`);
+        const r = await fetch(`${base}/`);
         if (r.ok) {
-          ready = true;
-          break;
+          const html = await r.text();
+          const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+          if (match) {
+            token = match[1];
+            break;
+          }
         }
       } catch {}
       await new Promise((r) => setTimeout(r, 100));
     }
-    assert.equal(ready, true, "dashboard HTTP server failed to start");
+    assert.ok(token, "dashboard HTTP server failed to start");
+    const authHeaders = { "x-amh-token": token };
 
-    const corrRes = await fetch(`${base}/api/fts?type=memory&kind=correction&limit=50`);
+    const corrRes = await fetch(`${base}/api/fts?type=memory&kind=correction&limit=50`, { headers: authHeaders });
     assert.equal(corrRes.status, 200);
     const corrJson = await corrRes.json();
     assert.equal(corrJson.ok, true);
@@ -294,7 +299,7 @@ test("GET /api/fts returns only active corrections and excludes all inactive lif
       ["cor-active", "cor-superseder"]
     );
 
-    const flRes = await fetch(`${base}/api/fts?type=fleeting&limit=50`);
+    const flRes = await fetch(`${base}/api/fts?type=fleeting&limit=50`, { headers: authHeaders });
     assert.equal(flRes.status, 200);
     const flJson = await flRes.json();
     assert.deepEqual(flJson.results.map((r) => r.entityId), ["fl-active"]);

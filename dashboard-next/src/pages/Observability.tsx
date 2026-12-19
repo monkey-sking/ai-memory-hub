@@ -149,7 +149,7 @@ export default function Observability() {
           value={errs}
           icon={AlertTriangle}
           deltaTone={errs > 0 ? 'bad' : 'good'}
-          note={language === 'zh' ? '近会话累计' : 'session累计'}
+          note={language === 'zh' ? '近会话累计' : 'Session total'}
         />
         <MetricCard
           label={language === 'zh' ? '错误率' : 'Error rate'}

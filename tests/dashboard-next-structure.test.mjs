@@ -95,8 +95,8 @@ test('Dashboard shell and pages expose keyboard, ARIA, label, title, and live re
 
   assert.match(layout, /document\.title\s*=/);
   assert.match(layout, /aria-label=\{text\.breadcrumb\}/);
-  assert.match(layout, /aria-label=\{text\.toggleDensity\}/);
-  assert.match(layout, /text\.switchToLight/);
+  assert.match(layout, /aria-label=\{text\.densityToggle\}/);
+  assert.match(layout, /text\.themeToLight/);
 
   assert.doesNotMatch(toastStack, /className="contents"/);
   assert.match(toastStack, /role="status"/);

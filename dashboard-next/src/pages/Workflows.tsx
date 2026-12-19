@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { CheckCheck, FileText, GitBranch, Layers, PauseCircle, Play, Plus, RefreshCw, Send } from 'lucide-react'
 import { apiDelete, apiGet, apiPatch, apiPost, asArray, formatRelativeTime } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import type { AnyRecord } from '../lib/api'
 import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/dashboardCopy'
 import type { AppOutletContext } from '../lib/i18n'
@@ -112,6 +113,12 @@ function splitList(value: string): string[] {
 
 /* ------------------------------------------------------------- component */
 
+const WORKFLOWS_FILTER_DEFAULTS = {
+  q: '',
+  status: 'all',
+  project: ''
+} as const
+
 export default function Workflows() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
@@ -122,9 +129,13 @@ export default function Workflows() {
 
   const [workflows, setWorkflows] = useState<AnyRecord[]>([])
   const [visibleProjects, setVisibleProjects] = useState<AnyRecord[]>([])
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [projectFilter, setProjectFilter] = useState('')
+  const { values: urlFilters, setFilter, clearFilters } = useUrlFilters(WORKFLOWS_FILTER_DEFAULTS)
+  const query = urlFilters.q
+  const statusFilter = urlFilters.status
+  const projectFilter = urlFilters.project
+  const setQuery = (next: string) => setFilter('q', next)
+  const setStatusFilter = (next: string) => setFilter('status', next)
+  const setProjectFilter = (next: string) => setFilter('project', next)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -554,11 +565,7 @@ export default function Workflows() {
                       ]
                     : []
                 }
-                onClear={() => {
-                  setQuery('')
-                  setStatusFilter('all')
-                  setProjectFilter('')
-                }}
+                onClear={clearFilters}
                 clearLabel={copy.clear}
               />
             }

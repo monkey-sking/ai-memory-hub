@@ -33,6 +33,7 @@ import {
   RefreshCw
 } from 'lucide-react'
 import { apiGet, apiPost, asArray, asRecord, formatRelativeTime, numberOf, textOf, type AnyRecord } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/dashboardCopy'
 import type { AppOutletContext } from '../lib/i18n'
 import { statusBadgeVariant, priorityBadgeVariant } from '@/lib/statusBadge'
@@ -181,6 +182,14 @@ function StatusChips({
   )
 }
 
+const TASKS_FILTER_DEFAULTS = {
+  q: '',
+  status: [] as string[],
+  project: [] as string[],
+  priority: [] as string[],
+  view: 'board'
+} as const
+
 export default function Tasks() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
@@ -193,12 +202,19 @@ export default function Tasks() {
   const [error, setError] = useState('')
   const [busyAction, setBusyAction] = useState('')
 
-  const [statusFilter, setStatusFilter] = useState<string[]>([])
-  const [projectFilter, setProjectFilter] = useState<string[]>([])
-  const [priorityFilter, setPriorityFilter] = useState<string[]>([])
-  const [query, setQuery] = useState('')
+  const { values: urlFilters, setFilter, setFilters } = useUrlFilters(TASKS_FILTER_DEFAULTS)
+  const statusFilter = urlFilters.status
+  const projectFilter = urlFilters.project
+  const priorityFilter = urlFilters.priority
+  const query = urlFilters.q
+  const view: 'list' | 'board' = urlFilters.view === 'list' ? 'list' : 'board'
+
+  const setStatusFilter = (next: string[]) => setFilter('status', next)
+  const setProjectFilter = (next: string[]) => setFilter('project', next)
+  const setPriorityFilter = (next: string[]) => setFilter('priority', next)
+  const setQuery = (next: string) => setFilter('q', next)
+  const setView = (next: 'list' | 'board') => setFilter('view', next)
   const [createOpen, setCreateOpen] = useState(false)
-  const [view, setView] = useState<'list' | 'board'>('board')
   const [newTask, setNewTask] = useState<{ title: string; project: string; priority: string; description: string; handoff: string }>({
     title: '',
     project: 'ai-memory-hub',
@@ -334,7 +350,7 @@ export default function Tasks() {
   const showFullError = Boolean(error) && tasks.length === 0 && !loading
 
   const toggleStatusFilter = (value: string) => {
-    setStatusFilter(prev => (prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]))
+    setStatusFilter(statusFilter.includes(value) ? statusFilter.filter(v => v !== value) : [...statusFilter, value])
   }
   const clearStatusFilter = () => setStatusFilter([])
 
@@ -566,7 +582,7 @@ export default function Tasks() {
                   selectedLabel: count => `${count} ${copy.itemsSelected}`
                 }
               ]}
-              onClear={() => { setQuery(''); setProjectFilter([]); setPriorityFilter([]); setStatusFilter([]) }}
+              onClear={() => setFilters({ q: '', project: [], priority: [], status: [] })}
               clearLabel={copy.clear}
               activeCount={(cleanQuery ? 1 : 0) + activeProjectFilter.length + activePriorityFilter.length + activeStatusFilter.length}
               activeLabel={count => `${count} ${copy.itemsSelected}`}

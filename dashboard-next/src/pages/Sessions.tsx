@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { Activity, AlertTriangle, Bot, CheckCircle2, Clock, GitBranch, ListTodo, RefreshCw } from 'lucide-react'
 import { apiGet, asArray, asRecord, formatDate, formatRelativeTime, numberOf, textOf } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import type { AnyRecord } from '../lib/api'
 import { dashboardLabels } from '../lib/dashboardCopy'
 import type { AppLanguage, AppOutletContext } from '../lib/i18n'
@@ -162,6 +163,13 @@ const localCopy = {
   }
 } as const satisfies Record<AppLanguage, Record<string, string>>
 
+const SESSIONS_FILTER_DEFAULTS = {
+  q: '',
+  status: [] as string[],
+  project: [] as string[],
+  agent: [] as string[]
+} as const
+
 export default function Sessions() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
@@ -172,10 +180,16 @@ export default function Sessions() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const [statusFilter, setStatusFilter] = useState<string[]>([])
-  const [projectFilter, setProjectFilter] = useState<string[]>([])
-  const [agentFilter, setAgentFilter] = useState<string[]>([])
-  const [query, setQuery] = useState('')
+  const { values: urlFilters, setFilter, clearFilters } = useUrlFilters(SESSIONS_FILTER_DEFAULTS)
+  const statusFilter = urlFilters.status
+  const projectFilter = urlFilters.project
+  const agentFilter = urlFilters.agent
+  const query = urlFilters.q
+
+  const setStatusFilter = (next: string[]) => setFilter('status', next)
+  const setProjectFilter = (next: string[]) => setFilter('project', next)
+  const setAgentFilter = (next: string[]) => setFilter('agent', next)
+  const setQuery = (next: string) => setFilter('q', next)
 
   const load = async () => {
     setLoading(true)
@@ -443,7 +457,7 @@ export default function Sessions() {
                 noMatchesLabel: local.noAgents
               }
             ]}
-            onClear={() => { setQuery(''); setProjectFilter([]); setAgentFilter([]); setStatusFilter([]) }}
+            onClear={clearFilters}
             clearLabel={copy.clear}
             activeCount={activeFilterCount}
             activeLabel={selectedLabel}

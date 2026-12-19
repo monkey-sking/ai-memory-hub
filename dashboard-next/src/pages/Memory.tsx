@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { AlertTriangle, FileText, Folder, Layers, RefreshCw, Tags } from 'lucide-react'
 import { apiGet, asArray, asRecord, formatDate, formatRelativeTime, numberOf, textOf } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/dashboardCopy'
 import type { AnyRecord } from '../lib/api'
 import type { AppOutletContext } from '../lib/i18n'
@@ -86,6 +87,15 @@ const STATUS_LABELS: Record<StatusVariant, { zh: string; en: string }> = {
 
 type SortKey = 'updated' | 'id' | 'kind'
 
+const MEMORY_FILTER_DEFAULTS = {
+  q: '',
+  status: '',
+  kind: '',
+  ns: '',
+  sort: 'updated',
+  dir: 'desc'
+} as const
+
 export default function Memory() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
@@ -99,12 +109,18 @@ export default function Memory() {
   const [initialBusy, setInitialBusy] = useState(true)
   const [error, setError] = useState('')
 
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [kindFilter, setKindFilter] = useState('')
-  const [namespaceFilter, setNamespaceFilter] = useState('')
-  const [sortKey, setSortKey] = useState<SortKey>('updated')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const { values: urlFilters, setFilter, setFilters } = useUrlFilters(MEMORY_FILTER_DEFAULTS)
+  const query = urlFilters.q
+  const statusFilter = urlFilters.status
+  const kindFilter = urlFilters.kind
+  const namespaceFilter = urlFilters.ns
+  const sortKey: SortKey = urlFilters.sort === 'id' || urlFilters.sort === 'kind' ? urlFilters.sort : 'updated'
+  const sortDir: 'asc' | 'desc' = urlFilters.dir === 'asc' ? 'asc' : 'desc'
+
+  const setQuery = (next: string) => setFilter('q', next)
+  const setStatusFilter = (next: string) => setFilter('status', next)
+  const setKindFilter = (next: string) => setFilter('kind', next)
+  const setNamespaceFilter = (next: string) => setFilter('ns', next)
   const [selected, setSelected] = useState<MemoryRecord | null>(null)
 
   const load = async (append = false) => {
@@ -136,10 +152,9 @@ export default function Memory() {
   }
 
   const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortDir(previous => (previous === 'asc' ? 'desc' : 'asc'))
+    if (sortKey === key) setFilter('dir', sortDir === 'asc' ? 'desc' : 'asc')
     else {
-      setSortKey(key)
-      setSortDir(key === 'updated' ? 'desc' : 'asc')
+      setFilters({ sort: key, dir: key === 'updated' ? 'desc' : 'asc' })
     }
   }
 
@@ -212,10 +227,7 @@ export default function Memory() {
   }
 
   const clearFilters = () => {
-    setQuery('')
-    setStatusFilter('')
-    setKindFilter('')
-    setNamespaceFilter('')
+    setFilters({ q: '', status: '', kind: '', ns: '' })
   }
 
   /* KPIs + chart data derived entirely from the already-loaded records. We never

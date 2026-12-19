@@ -10,10 +10,11 @@ export function getAuthHeaders(extra: Record<string, string> = {}): Record<strin
   return token ? { ...extra, 'X-AMH-Token': token } : { ...extra }
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(path, {
-    headers: getAuthHeaders()
-  })
+export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers ?? {})
+  const token = getSessionToken()
+  if (token) headers.set('X-AMH-Token', token)
+  const response = await fetch(path, { ...init, headers })
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`)
   }

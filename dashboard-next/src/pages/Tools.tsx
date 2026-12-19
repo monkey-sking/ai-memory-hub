@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { RefreshCw, Wrench } from 'lucide-react'
 import { apiGet, apiPost, asArray, asRecord, boolOf, formatDate, formatRelativeTime, numberOf, textOf } from '../lib/api'
+import { useUrlFilters } from '../lib/useUrlFilters'
 import type { AnyRecord } from '../lib/api'
 import {
   dashboardLabels,
@@ -155,6 +156,11 @@ function ToolPreviewCard({
 
 /* ------------------------------------------------------------------ component */
 
+const TOOLS_FILTER_DEFAULTS = {
+  q: '',
+  status: 'all'
+} as const
+
 export default function Tools() {
   const { language } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language]
@@ -162,8 +168,11 @@ export default function Tools() {
   const [tools, setTools] = useState<AnyRecord[]>([])
   const [summary, setSummary] = useState<AnyRecord>({})
   const [capabilities, setCapabilities] = useState<AnyRecord>({})
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
+  const { values: urlFilters, setFilter, clearFilters } = useUrlFilters(TOOLS_FILTER_DEFAULTS)
+  const query = urlFilters.q
+  const statusFilter = urlFilters.status
+  const setQuery = (next: string) => setFilter('q', next)
+  const setStatusFilter = (next: string) => setFilter('status', next)
   const [selectedTool, setSelectedTool] = useState<AnyRecord | null>(null)
   const [localPreview, setLocalPreview] = useState<AnyRecord | null>(null)
   const [globalPreview, setGlobalPreview] = useState<AnyRecord | null>(null)
@@ -349,10 +358,7 @@ export default function Tools() {
                 ]
               }
             ]}
-            onClear={() => {
-              setQuery('')
-              setStatusFilter('all')
-            }}
+            onClear={clearFilters}
             clearLabel={copy.clear}
           />
         }

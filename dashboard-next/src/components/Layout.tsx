@@ -177,7 +177,7 @@ export default function Layout() {
 
   // Real system health → topbar light (no fabricated status).
   const loadHealth = useCallback(() => {
-    apiGet<{ status?: string; ok?: boolean }>('/api/health')
+    apiGet<{ status?: string; ok?: boolean }>('/api/health/ping')
       .then(payload => {
         const s = String(payload.status ?? '').toLowerCase()
         if (s.includes('degraded') || s.includes('warn')) setHealth({ tone: 'warning', label: '降级' })

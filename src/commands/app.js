@@ -862,6 +862,13 @@ export function appCommand(argv, deps) {
         broadcastDashboardUpdate("settings:update");
         return sendJson(res, { ok: true, settings });
       }
+      if (req.method === "GET" && url.pathname === "/api/health/ping") {
+        return sendJson(res, {
+          ok: true,
+          status: "ok",
+          timestamp: new Date().toISOString()
+        });
+      }
       if (req.method === "GET" && url.pathname === "/api/health") {
         const diagnostic = dashboardHealth.buildMemoryHealthDiagnostic(config, { issueLimit: 10 });
         return sendJson(res, {

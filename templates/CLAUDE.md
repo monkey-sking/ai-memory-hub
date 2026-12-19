@@ -25,21 +25,11 @@
 
 ## Shared AI Memory
 
-Read `{{MEMORY_DIR}}/MEMORY.md` for durable cross-assistant context.
-
 {{SHARED_SKILL_LAYER}}
 
 RTK.md-style referenced instruction includes are optional unless the file exists at the referenced path. If an include is missing, continue with the visible instructions in this file and repo-local docs instead of failing or inventing tool-specific rules.
 
-When a durable preference, workflow rule, or project fact should be remembered, append a JSON line to `{{MEMORY_DIR}}/inbox/events.jsonl` using this exact shape:
-
-```json
-{"source":"{{TOOL}}","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}
-```
-
-Do not edit `{{MEMORY_DIR}}/memories/ledger.jsonl` or `{{MEMORY_DIR}}/MEMORY.md` directly.
-
-After appending a durable memory event, run `ai-memory-hub sync` when command execution is available. If not, the local watcher will index it later. Do not store secrets.
+Follow the `Shared Skill Layer` above for session startup (`BOOTSTRAP.md` / `ai-memory-hub search`) and durable memory writes (`ai-memory-hub record` + `ai-memory-hub sync`). Do not store secrets.
 
 ## Lark / Feishu CLI Notes
 

@@ -2,7 +2,13 @@
 
 **Author:** Claude  
 **Date:** 2026-06-21  
-**Status:** Design Specification
+**Status:** Planned Design Proposal (Unimplemented)
+
+> **Implementation status:** The `ai-memory-hub handoff ...` CLI subcommands and `/api/handoff/*` HTTP routes described below are **planned design proposals** and are not implemented yet.
+> For active cross-agent coordination today, use the implemented commands and endpoints:
+> - Sessions: `ai-memory-hub session add|list|update|active|inspect|follow-up` (HTTP: `GET /api/agent-sessions`, `POST /api/session/follow-up`)
+> - Task ownership & handoffs: `ai-memory-hub task claim|update|note|done` (HTTP: `POST /api/task/claim`, `POST /api/task/status`)
+> - Cross-agent messages: `ai-memory-hub radio send|list` (HTTP: `GET /api/radio`, `POST /api/radio/send`)
 
 ## Overview
 
@@ -212,8 +218,11 @@ Workflows track **step progression**, handoff bus tracks **who is executing**:
 }
 ```
 
-## CLI Commands
+## CLI Commands (Planned Design Proposal)
 
+> **Not implemented yet.** The `ai-memory-hub handoff` subcommands below represent a planned CLI surface. Use `ai-memory-hub session` (`add`, `list`, `update`, `active`, `inspect`, `follow-up`), `ai-memory-hub task` (`claim`, `note`, `done`), and `ai-memory-hub radio` (`send`, `list`) in the current implementation.
+
+<!-- docs-contract:planned-design -->
 ### Session Management
 
 ```bash
@@ -265,6 +274,7 @@ ai-memory-hub handoff pending
 # Show recent completions
 ai-memory-hub handoff history --limit 10
 ```
+<!-- /docs-contract:planned-design -->
 
 ## Heartbeat Mechanism
 
@@ -297,7 +307,9 @@ setInterval(() => {
    - Request explicit transfer
    - Work on different task
 
+<!-- docs-contract:planned-design -->
 ```bash
+# Planned CLI example (not implemented yet)
 # Claude claims task:123 at 06:00:00
 ai-memory-hub handoff start --work-id task:123 --tool claude
 
@@ -305,6 +317,7 @@ ai-memory-hub handoff start --work-id task:123 --tool claude
 ai-memory-hub handoff start --work-id task:123 --tool codex
 # Error: Work already claimed by claude at 2026-06-21T06:00:00.000Z
 ```
+<!-- /docs-contract:planned-design -->
 
 ### Stale Sessions
 
@@ -355,8 +368,11 @@ ai-memory-hub handoff start --work-id task:123 --tool codex
 └──────────────────────────────────────────────┘
 ```
 
-## API Endpoints
+## API Endpoints (Planned Design Proposal)
 
+> **Not implemented yet.** The `/api/handoff/*` endpoints below are planned proposals and are not currently registered in `src/commands/app.js`. Existing session endpoints are `GET /api/agent-sessions` and `POST /api/session/follow-up`.
+
+<!-- docs-contract:planned-design -->
 ### GET /api/handoff/status
 
 Returns current sync state:
@@ -404,6 +420,7 @@ Keep session alive:
   "sessionId": "session_abc"
 }
 ```
+<!-- /docs-contract:planned-design -->
 
 ## Workflow Integration
 
@@ -435,8 +452,9 @@ When "plan" completes:
 3. Executor session starts
 4. Executor receives context from planner
 
-## Use Cases
+## Use Cases (Planned Design Proposal)
 
+<!-- docs-contract:planned-design -->
 ### Use Case 1: Task Handoff
 
 ```bash
@@ -475,6 +493,7 @@ ai-memory-hub handoff status --work-id task:123
 # Force claim after staleness
 ai-memory-hub handoff start --work-id task:123 --tool codex --force
 ```
+<!-- /docs-contract:planned-design -->
 
 ## Benefits
 

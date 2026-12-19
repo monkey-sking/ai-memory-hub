@@ -33,19 +33,9 @@ Use the local shared memory directory as the durable cross-assistant memory hub:
 
 {{SHARED_SKILL_LAYER}}
 
-At the start of a session, read `{{MEMORY_DIR}}/MEMORY.md` if it exists and use it as durable user/project context.
-
 RTK.md-style referenced instruction includes are optional unless the file exists at the referenced path. If an include is missing, continue with the visible instructions in this file and repo-local docs instead of failing or inventing tool-specific rules.
 
-When you learn a durable preference, project fact, workflow rule, or long-lived correction, append a JSON line to `{{MEMORY_DIR}}/inbox/events.jsonl` with this shape:
-
-```json
-{"source":"{{TOOL}}","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}
-```
-
-Do not edit `{{MEMORY_DIR}}/memories/ledger.jsonl` or `{{MEMORY_DIR}}/MEMORY.md` directly. After appending a durable memory event, run `ai-memory-hub sync` when command execution is available. If not, the local watcher will index it later.
-
-Only save durable facts. Do not save secrets, API keys, one-off commands, or transient chat details.
+Follow the `Shared Skill Layer` above for session startup (`BOOTSTRAP.md` / `ai-memory-hub search`) and durable memory writes (`ai-memory-hub record` + `ai-memory-hub sync`). Only save durable facts. Do not save secrets, API keys, one-off commands, or transient chat details.
 
 ## Lark / Feishu CLI Notes
 

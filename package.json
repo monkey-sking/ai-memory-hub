@@ -21,8 +21,9 @@
     "build:dashboard": "npm --prefix dashboard-next run build",
     "review:overengineering": "node scripts/review-overengineering.js",
     "cdp-bridge": "node src/cdp-bridge.js",
-    "demo": "node scripts/demo.js"
-    ,"check:public": "node scripts/check-public-repo-boundary.js"
+    "demo": "node scripts/demo.js",
+    "check:public": "node scripts/check-public-repo-boundary.js",
+    "check:docs": "node scripts/check-docs-contract.js"
   },
   "keywords": [
     "ai",

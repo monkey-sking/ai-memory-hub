@@ -175,9 +175,9 @@ node benchmarks/compare_baselines.mjs
   ├── context/               # 上下文包
   │   └── packs/*.json
   ├── recipes/               # 工作流模板
-  │   ├── docs-cleanup.json
-  │   ├── implement-and-review.json
-  │   └── multi-tool-review.json
+  │   ├── backend-service.json
+  │   ├── frontend-feature.json
+  │   └── fullstack-feature.json
   ├── backups/               # 备份
   ├── locks/                 # 文件锁
   │   └── hub.lock
@@ -284,7 +284,7 @@ ai-memory-hub recipe list
 
 # 从模板创建工作流
 ai-memory-hub recipe create \
-  --recipe implement-and-review \
+  --recipe fullstack-feature \
   --tools planner:claude,executor:codex,reviewer:gemini \
   --project my-project \
   --var feature="new-dashboard"
@@ -352,8 +352,7 @@ ai-memory-hub resolve "@RTK.md" --from ~/.codex/AGENTS.md          # 解析缺�
 
 ```bash
 ai-memory-hub radio send <text> --from <tool> --to <target> --type <type>
-ai-memory-hub radio list [--project <name>]
-ai-memory-hub radio mark-delivered --id <id>
+ai-memory-hub radio list [--limit <n>] [--consumer <name>] [--ack]
 
 # Memory lifecycle operations (append-only)
 ai-memory-hub memory op create --action supersede --record <old-id> --superseded-by <new-id> --reason correction --by codex
@@ -410,11 +409,11 @@ ai-memory-hub agent role list                # 查看 agent 角色绑定
 
 ai-memory-hub role list                      # 列出角色定义
 ai-memory-hub role create --id <id> --name <name> --description <desc>  # 创建角色
-ai-memory-hub role delete --id <id>          # 删除角色
+ai-memory-hub role show --id <id>            # 查看角色详情
 
 ai-memory-hub team list                      # 列出团队（含成员数）
 ai-memory-hub team create --id <id> --name <name>  # 创建团队
-ai-memory-hub team delete --id <id>         # 删除团队
+ai-memory-hub team show --id <id>            # 查看团队详情
 ```
 
 Dashboard `http://127.0.0.1:38787/roles` 页面支持以上全部操作的可视化 CRUD。
@@ -433,9 +432,9 @@ ai-memory-hub sqlite resync                 # 从 JSONL 全量重建镜像
 #### RPC 调用
 
 ```bash
-ai-memory-hub rpc send --to <tool> --method <name> --params <json>
+ai-memory-hub rpc call --to <tool> --method <name> --params <json>
 ai-memory-hub rpc pending --to <tool>
-ai-memory-hub rpc respond --id <id> --result <json>
+ai-memory-hub rpc respond --id <id> --data <json>
 ```
 
 #### 通知

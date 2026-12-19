@@ -12,11 +12,10 @@ import {
   ChartRow,
   MetricCard,
   MetricGrid,
-  PageHead,
   SplitRow,
   ToolConnectionList
 } from '@/components/ds'
-import { EmptyState, ErrorState, LoadingState, Panel } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell, Panel } from '../components/shell'
 import { Button } from '../components/ui/button'
 import { Input, fieldBaseStyles } from '../components/ui/input'
 import { Label } from '../components/ui/label'
@@ -53,7 +52,7 @@ function formatRadioReceipt(message: AnyRecord, fallbackTo: string): string {
 }
 
 export default function Chat() {
-  const { language } = useOutletContext<AppOutletContext>()
+  const { language, toggleLanguage } = useOutletContext<AppOutletContext>()
   const copy = dashboardLabels[language].chat
   const t = (zh: string, en: string) => (language === 'zh' ? zh : en)
 
@@ -156,11 +155,16 @@ export default function Chat() {
   const connTitle = t('已接入 Runner', 'Connected runners')
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHead
-        title={copy.title}
-        subtitle={copy.subtitle}
-      />
+    <PageShell
+      title={copy.title}
+      description={copy.subtitle}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <Button variant="ghost" onClick={toggleLanguage}>
+          {copy.language}
+        </Button>
+      }
+    >
 
       {toolError ? (
         <AlertBanner
@@ -338,6 +342,6 @@ export default function Chat() {
           )
         }
       />
-    </div>
+    </PageShell>
   )
 }

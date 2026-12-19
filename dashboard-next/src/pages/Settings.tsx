@@ -19,13 +19,12 @@ import type { BadgeVariant } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Input, fieldBaseStyles } from '../components/ui/input'
 import { Label } from '../components/ui/label'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   Card,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 
 type SettingsForm = {
@@ -545,17 +544,17 @@ export default function Settings() {
 
   if (!loaded) {
     return (
-      <>
-        <PageHead
-          title={dashboardTitles[language].settings}
-          subtitle={dashboardSubtitles[language].settings}
-          actions={
-            <Button variant="secondary" onClick={() => void load()} disabled={disabled}>
-              <RefreshCw className={cn('h-4 w-4', busy === 'load' && 'animate-spin')} />
-              {copy.refreshSettings}
-            </Button>
-          }
-        />
+      <PageShell
+        title={dashboardTitles[language].settings}
+        description={dashboardSubtitles[language].settings}
+        contentClassName="flex flex-col gap-[var(--section-gap)]"
+        actions={
+          <Button variant="secondary" onClick={() => void load()} disabled={disabled}>
+            <RefreshCw className={cn('h-4 w-4', busy === 'load' && 'animate-spin')} />
+            {copy.refreshSettings}
+          </Button>
+        }
+      >
         {error ? (
           <ErrorState
             title={copy.connectionError}
@@ -572,28 +571,28 @@ export default function Settings() {
             <LoadingState variant="skeleton" label={copy.refreshing} rows={4} />
           </Card>
         )}
-      </>
+      </PageShell>
     )
   }
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language].settings}
-        subtitle={dashboardSubtitles[language].settings}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => void load()} disabled={disabled}>
-              <RefreshCw className={cn('h-4 w-4', busy === 'load' && 'animate-spin')} />
-              {copy.refreshSettings}
-            </Button>
-            <Button onClick={() => void saveSettings()} disabled={disabled || !hasSettings}>
-              <Save className="h-4 w-4" />
-              {busy === 'save' ? copy.running : copy.saveSettings}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language].settings}
+      description={dashboardSubtitles[language].settings}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => void load()} disabled={disabled}>
+            <RefreshCw className={cn('h-4 w-4', busy === 'load' && 'animate-spin')} />
+            {copy.refreshSettings}
+          </Button>
+          <Button onClick={() => void saveSettings()} disabled={disabled || !hasSettings}>
+            <Save className="h-4 w-4" />
+            {busy === 'save' ? copy.running : copy.saveSettings}
+          </Button>
+        </>
+      }
+    >
 
       {error ? (
         <AlertBanner
@@ -825,6 +824,6 @@ export default function Settings() {
 
       <PolicyPanel language={language} />
       <CollaborationPanel language={language} />
-    </>
+    </PageShell>
   )
 }

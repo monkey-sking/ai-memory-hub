@@ -17,15 +17,14 @@ import {
   DialogHeader,
   DialogTitle
 } from '../components/ui/dialog'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 
 /**
@@ -307,17 +306,17 @@ export default function Backups() {
     : null
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language]['backups']}
-        subtitle={dashboardSubtitles[language]['backups']}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language]['backups']}
+      description={dashboardSubtitles[language]['backups']}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {error ? (
         <ErrorState
@@ -719,7 +718,7 @@ export default function Backups() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </PageShell>
   )
 }
 

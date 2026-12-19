@@ -20,14 +20,13 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { EmptyState, ErrorState, LoadingState, FilterBar } from '@/components/shell'
+import { EmptyState, ErrorState, LoadingState, FilterBar, PageShell } from '@/components/shell'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 
 /**
@@ -200,23 +199,23 @@ export default function Reviews() {
   }
 
   return (
-    <>
-      <PageHead
-        title={t('代码评审', 'Reviews')}
-        subtitle={t('查看 AMH 的代码评审请求与结果，并发起新的评审。', 'View AMH code review requests and results, and start a new review.')}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {copy.refresh}
-            </Button>
-            <Button onClick={() => setRequestOpen(true)}>
-              <Plus className="h-4 w-4" />
-              {t('发起评审', 'New review')}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={t('代码评审', 'Reviews')}
+      description={t('查看 AMH 的代码评审请求与结果，并发起新的评审。', 'View AMH code review requests and results, and start a new review.')}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+            {copy.refresh}
+          </Button>
+          <Button onClick={() => setRequestOpen(true)}>
+            <Plus className="h-4 w-4" />
+            {t('发起评审', 'New review')}
+          </Button>
+        </>
+      }
+    >
 
       {message ? (
         <AlertBanner
@@ -397,7 +396,7 @@ export default function Reviews() {
           }}
         />
       ) : null}
-    </>
+    </PageShell>
   )
 }
 

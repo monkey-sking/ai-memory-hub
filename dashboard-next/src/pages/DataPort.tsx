@@ -6,9 +6,9 @@ import type { AppLanguage, AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState } from '../components/shell'
+import { EmptyState, ErrorState, PageShell } from '../components/shell'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Card, PageHead } from '@/components/ds'
+import { Card } from '@/components/ds'
 
 /**
  * 数据导入 / 导出与迁移（feature ③）。
@@ -157,8 +157,7 @@ export default function DataPort() {
   const changedCount = plan ? plan.filter((p) => p.changed && !p.skipped).length : 0
 
   return (
-    <>
-      <PageHead title={TITLES[language]} subtitle={SUBTITLES[language]} />
+    <PageShell title={TITLES[language]} description={SUBTITLES[language]}>
       <div className="flex flex-col gap-6 p-4">
         {/* 导出 */}
         <Card className="p-4">
@@ -324,6 +323,6 @@ export default function DataPort() {
           </div>
         </Card>
       </div>
-    </>
+    </PageShell>
   )
 }

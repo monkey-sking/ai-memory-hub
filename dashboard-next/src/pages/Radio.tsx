@@ -11,8 +11,8 @@ import { Button } from '../components/ui/button'
 import { Input, fieldBaseStyles } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Textarea } from '../components/ui/textarea'
-import { EmptyState, ErrorState, FilterBar, LoadingState, Panel } from '../components/shell'
-import { AlertBanner, Card, ChartRow, MetricCard, MetricGrid, PageHead, SplitRow } from '@/components/ds'
+import { EmptyState, ErrorState, FilterBar, LoadingState, PageShell, Panel } from '../components/shell'
+import { AlertBanner, Card, ChartRow, MetricCard, MetricGrid, SplitRow } from '@/components/ds'
 import type { DonutSegment, DonutTone } from '@/components/ds'
 
 const SECTION = 'radio' as const
@@ -470,20 +470,20 @@ export default function Radio() {
   )
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <PageHead
-        title={dashboardTitles[language][SECTION]}
-        subtitle={dashboardSubtitles[language][SECTION]}
-        actions={
-          <>
-            <Badge variant="accent" dot>{local.live}</Badge>
-            <Button variant="secondary" onClick={() => void load()} disabled={loading || Boolean(busy)}>
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-              {loading ? copy.refreshing : copy.refresh}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language][SECTION]}
+      description={dashboardSubtitles[language][SECTION]}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <>
+          <Badge variant="accent" dot>{local.live}</Badge>
+          <Button variant="secondary" onClick={() => void load()} disabled={loading || Boolean(busy)}>
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+            {loading ? copy.refreshing : copy.refresh}
+          </Button>
+        </>
+      }
+    >
 
       {loading && !messages.length ? (
         <LoadingState variant="rows" label={copy.refreshing} rows={5} />
@@ -664,6 +664,6 @@ export default function Radio() {
           </Panel>
         </>
       )}
-    </div>
+    </PageShell>
   )
 }

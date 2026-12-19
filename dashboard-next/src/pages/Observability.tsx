@@ -6,9 +6,9 @@ import type { AppLanguage, AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Card, MetricCard, MetricGrid, PageHead } from '@/components/ds'
+import { Card, MetricCard, MetricGrid } from '@/components/ds'
 
 /**
  * 可观测面板（feature ②）。
@@ -81,22 +81,35 @@ export default function Observability() {
     return () => window.clearInterval(timer)
   }, [load])
 
+  const refreshAction = (
+    <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+      <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+      {language === 'zh' ? '刷新' : 'Refresh'}
+    </Button>
+  )
+
   if (loading && !data) {
-    return <LoadingState variant="rows" label={language === 'zh' ? '加载中…' : 'Loading…'} className="p-4" />
+    return (
+      <PageShell title={TITLES[language]} description={SUBTITLES[language]} actions={refreshAction}>
+        <LoadingState variant="rows" label={language === 'zh' ? '加载中…' : 'Loading…'} className="p-4" />
+      </PageShell>
+    )
   }
   if (error) {
     return (
-      <ErrorState
-        variant="block"
-        title={language === 'zh' ? '加载失败' : 'Failed to load'}
-        description={error}
-        action={
-          <Button variant="secondary" onClick={() => void load()}>
-            <RefreshCw className="h-4 w-4" />
-            {language === 'zh' ? '重试' : 'Retry'}
-          </Button>
-        }
-      />
+      <PageShell title={TITLES[language]} description={SUBTITLES[language]} actions={refreshAction}>
+        <ErrorState
+          variant="block"
+          title={language === 'zh' ? '加载失败' : 'Failed to load'}
+          description={error}
+          action={
+            <Button variant="secondary" onClick={() => void load()}>
+              <RefreshCw className="h-4 w-4" />
+              {language === 'zh' ? '重试' : 'Retry'}
+            </Button>
+          }
+        />
+      </PageShell>
     )
   }
 
@@ -121,17 +134,7 @@ export default function Observability() {
   const statusEntries = Object.entries(byStatus).sort((a, b) => Number(b[1]) - Number(a[1]))
 
   return (
-    <>
-      <PageHead
-        title={TITLES[language]}
-        subtitle={SUBTITLES[language]}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {language === 'zh' ? '刷新' : 'Refresh'}
-          </Button>
-        }
-      />
+    <PageShell title={TITLES[language]} description={SUBTITLES[language]} actions={refreshAction}>
 
       <MetricGrid className="mb-[var(--section-gap)]">
         <MetricCard
@@ -274,6 +277,6 @@ export default function Observability() {
           />
         )}
       </Card>
-    </>
+    </PageShell>
   )
 }

@@ -6,14 +6,13 @@ import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/das
 import type { AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
-import { EmptyState, LoadingState } from '../components/shell'
+import { EmptyState, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
   MetricGrid,
-  PageHead,
   type DonutSegment,
   type DonutTone
 } from '@/components/ds'
@@ -152,17 +151,17 @@ export default function Analytics() {
   }))
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language]['analytics']}
-        subtitle={dashboardSubtitles[language]['analytics']}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language]['analytics']}
+      description={dashboardSubtitles[language]['analytics']}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+          <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {message ? (
         <AlertBanner
@@ -234,6 +233,6 @@ export default function Analytics() {
       ) : message ? null : (
         <EmptyState title={copy.noData} description={dashboardSubtitles[language]['analytics']} />
       )}
-    </>
+    </PageShell>
   )
 }

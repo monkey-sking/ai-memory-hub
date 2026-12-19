@@ -35,7 +35,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { statusBadgeVariant } from '@/lib/statusBadge'
 import { cn } from '@/lib/utils'
-import { EmptyState, FilterBar, LoadingState } from '../components/shell'
+import { EmptyState, FilterBar, LoadingState, PageShell } from '../components/shell'
 import type { LogLevel } from '@/components/ds/SplitRow'
 import {
   AlertBanner,
@@ -43,7 +43,6 @@ import {
   EventStream,
   MetricCard,
   MetricGrid,
-  PageHead,
   SplitRow
 } from '@/components/ds'
 
@@ -323,17 +322,17 @@ export default function Sessions() {
     : null
 
   return (
-    <div className="flex flex-col gap-[var(--section-gap)]">
-      <PageHead
-        title={local.sessions}
-        subtitle={local.description}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={local.sessions}
+      description={local.description}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {banner ? (
         <AlertBanner tone={banner.tone} title={banner.title} description={banner.description} />
@@ -548,6 +547,6 @@ export default function Sessions() {
           <EmptyState title={local.noSessions} description={local.noSessionsHint} />
         )}
       </Card>
-    </div>
+    </PageShell>
   )
 }

@@ -8,14 +8,13 @@ import type { BadgeVariant } from '../components/ui/badge'
 import { cn } from '@/lib/utils'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
   MetricGrid,
-  PageHead,
   SplitRow,
   type DonutTone
 } from '@/components/ds'
@@ -164,27 +163,27 @@ export default function Health() {
       : null
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language]['health']}
-        subtitle={dashboardSubtitles[language]['health']}
-        actions={
-          <>
-            {analysis.generatedAt ? (
-              <span className="text-xs text-ink-3">
-                {copy.generatedAt} · {formatDate(textOf(analysis.generatedAt))}
-              </span>
-            ) : null}
-            <Badge variant={effectiveStatus} dot>
-              {statusLabel}
-            </Badge>
-            <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {busy ? copy.refreshing : copy.refreshHealth}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language]['health']}
+      description={dashboardSubtitles[language]['health']}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <>
+          {analysis.generatedAt ? (
+            <span className="text-xs text-ink-3">
+              {copy.generatedAt} · {formatDate(textOf(analysis.generatedAt))}
+            </span>
+          ) : null}
+          <Badge variant={effectiveStatus} dot>
+            {statusLabel}
+          </Badge>
+          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+            {busy ? copy.refreshing : copy.refreshHealth}
+          </Button>
+        </>
+      }
+    >
 
       {error ? (
         <ErrorState
@@ -342,6 +341,6 @@ export default function Health() {
           />
         </>
       )}
-    </>
+    </PageShell>
   )
 }

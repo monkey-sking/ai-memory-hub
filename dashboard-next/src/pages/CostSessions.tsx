@@ -18,14 +18,13 @@ import type { AnyRecord } from '../lib/api'
 import type { AppLanguage, AppOutletContext } from '../lib/i18n'
 import { Button } from '../components/ui/button'
 import { cn } from '@/lib/utils'
-import { EmptyState, LoadingState } from '../components/shell'
+import { EmptyState, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -176,17 +175,17 @@ export default function CostSessions() {
     : null
 
   return (
-    <div className="flex flex-col gap-[var(--section-gap)]">
-      <PageHead
-        title={local.title}
-        subtitle={local.description}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {local.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={local.title}
+      description={local.description}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {local.refresh}
+        </Button>
+      }
+    >
 
       {banner ? (
         <AlertBanner tone={banner.tone} title={banner.title} description={banner.description} />
@@ -288,6 +287,6 @@ export default function CostSessions() {
           <span>{local.pricingHint}</span>
         </p>
       ) : null}
-    </div>
+    </PageShell>
   )
 }

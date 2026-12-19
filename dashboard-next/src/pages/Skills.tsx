@@ -27,7 +27,7 @@ import {
   PageShell,
   Panel
 } from '../components/shell'
-import { AlertBanner, MetricCard, MetricGrid, PageHead } from '@/components/ds'
+import { AlertBanner, MetricCard, MetricGrid } from '@/components/ds'
 import { CredentialForm } from '../components/CredentialForm'
 import { RelatedEntities } from '../components/RelatedEntities'
 import './Skills.css'
@@ -140,23 +140,23 @@ export default function Skills() {
   }
 
   return (
-    <PageShell contentClassName="flex flex-col gap-6">
-      <PageHead
-        title={copy.skills.title}
-        subtitle={copy.skills.subtitle}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {copy.skills.refreshStatus}
-            </Button>
-            <Button onClick={() => void syncSkills()} disabled={busy}>
-              <Upload className="h-4 w-4" />
-              {copy.skills.syncToAgents}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={copy.skills.title}
+      description={copy.skills.subtitle}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+            {copy.skills.refreshStatus}
+          </Button>
+          <Button onClick={() => void syncSkills()} disabled={busy}>
+            <Upload className="h-4 w-4" />
+            {copy.skills.syncToAgents}
+          </Button>
+        </>
+      }
+    >
 
       <div role="group" aria-label={copy.skills.syncTargets} className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-ink-3">{copy.skills.syncTargets}</span>

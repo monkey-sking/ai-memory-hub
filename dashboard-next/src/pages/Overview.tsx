@@ -7,14 +7,13 @@ import { dashboardLabels, dashboardSubtitles, dashboardTitles } from '../lib/das
 import type { AppLanguage, AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   ChartRow,
   EventStream,
   MetricCard,
   MetricGrid,
-  PageHead,
   SplitRow,
   ToolConnectionList
 } from '@/components/ds'
@@ -323,17 +322,17 @@ export default function Overview() {
   )
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language].overview}
-        subtitle={dashboardSubtitles[language].overview}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {labels.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language].overview}
+      description={dashboardSubtitles[language].overview}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {labels.refresh}
+        </Button>
+      }
+    >
 
       {error && !data ? (
         <ErrorState
@@ -450,6 +449,6 @@ export default function Overview() {
           />
         </>
       )}
-    </>
+    </PageShell>
   )
 }

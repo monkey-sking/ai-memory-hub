@@ -10,7 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogBody, DialogFoo
 import { Input } from '../components/ui/input'
 import { Textarea } from '../components/ui/textarea'
 import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
-import { AlertBanner, Card, PageHead, SummaryStrip } from '@/components/ds'
+import { AlertBanner, Card, SummaryStrip } from '@/components/ds'
+import { useMutationFeedback } from '../lib/useMutationFeedback'
 
 /* ----------------------------------------------------------------- types */
 
@@ -326,10 +327,14 @@ export default function Roles() {
   const [roleDialog, setRoleDialog] = useState<{ open: boolean; edit: RoleRecord | null }>({ open: false, edit: null })
   const [teamDialog, setTeamDialog] = useState<{ open: boolean; edit: TeamRecord | null }>({ open: false, edit: null })
   const [agentDialog, setAgentDialog] = useState<{ open: boolean; agent: AgentRecord | null }>({ open: false, agent: null })
-  const [confirmDelete, setConfirmDelete] = useState<{ type: 'role' | 'team'; id: string; name: string } | null>(null)
-  const [teamMemberMgr, setTeamMemberMgr] = useState<TeamRecord | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<
+    | { type: 'role' | 'team'; id: string; name: string }
+    | { type: 'member'; teamId: string; teamName: string; agentId: string; name: string }
+    | null
+  >(null)
+  const [teamMemberMgrId, setTeamMemberMgrId] = useState<string | null>(null)
   const [memberAgentId, setMemberAgentId] = useState('')
-  const [toast, setToast] = useState('')
+  const { toast, pending, run } = useMutationFeedback()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -355,50 +360,117 @@ export default function Roles() {
   const agents = useMemo(() => asArray<AgentRecord>(agentsData?.agents), [agentsData])
   const teams = useMemo(() => asArray<TeamRecord>(teamsData?.teams), [teamsData])
   const teamAgentOptions = useMemo(() => asArray<AgentRecord>(teamsData?.agents), [teamsData])
-
-  const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3000) }
+  const teamMemberMgr = useMemo(
+    () => (teamMemberMgrId ? teams.find(team => textOf(team.id, '') === teamMemberMgrId) ?? null : null),
+    [teams, teamMemberMgrId]
+  )
 
   // ── handlers
   const handleRoleSubmit = async (data: RoleFormData) => {
-    await apiPost('/api/roles', data as AnyRecord)
-    showToast(zh ? `角色「${data.name}」已保存` : `Role "${data.name}" saved`)
-    await load()
+    await run(
+      async () => {
+        await apiPost('/api/roles', data as AnyRecord)
+        await load()
+      },
+      {
+        successMessage: zh ? `角色「${data.name}」已保存` : `Role "${data.name}" saved`,
+        errorPrefix: zh ? '保存角色失败' : 'Failed to save role',
+        rethrow: true
+      }
+    )
   }
   const handleRoleDelete = async () => {
-    if (!confirmDelete) return
-    await apiDelete(`/api/roles?id=${encodeURIComponent(confirmDelete.id)}`, {})
-    showToast(zh ? `角色「${confirmDelete.name}」已删除` : `Role "${confirmDelete.name}" deleted`)
-    setConfirmDelete(null)
-    await load()
+    if (!confirmDelete || confirmDelete.type !== 'role') return
+    const target = confirmDelete
+    await run(
+      async () => {
+        await apiDelete(`/api/roles?id=${encodeURIComponent(target.id)}`, {})
+        setConfirmDelete(null)
+        await load()
+      },
+      {
+        successMessage: zh ? `角色「${target.name}」已删除` : `Role "${target.name}" deleted`,
+        errorPrefix: zh ? '删除角色失败' : 'Failed to delete role'
+      }
+    )
   }
   const handleTeamSubmit = async (data: TeamFormData) => {
-    await apiPost('/api/teams', data as AnyRecord)
-    showToast(zh ? `团队「${data.name}」已保存` : `Team "${data.name}" saved`)
-    await load()
+    await run(
+      async () => {
+        await apiPost('/api/teams', data as AnyRecord)
+        await load()
+      },
+      {
+        successMessage: zh ? `团队「${data.name}」已保存` : `Team "${data.name}" saved`,
+        errorPrefix: zh ? '保存团队失败' : 'Failed to save team',
+        rethrow: true
+      }
+    )
   }
   const handleTeamDelete = async () => {
-    if (!confirmDelete) return
-    await apiDelete(`/api/teams?id=${encodeURIComponent(confirmDelete.id)}`, {})
-    showToast(zh ? `团队「${confirmDelete.name}」已删除` : `Team "${confirmDelete.name}" deleted`)
-    setConfirmDelete(null)
-    await load()
+    if (!confirmDelete || confirmDelete.type !== 'team') return
+    const target = confirmDelete
+    await run(
+      async () => {
+        await apiDelete(`/api/teams?id=${encodeURIComponent(target.id)}`, {})
+        setConfirmDelete(null)
+        await load()
+      },
+      {
+        successMessage: zh ? `团队「${target.name}」已删除` : `Team "${target.name}" deleted`,
+        errorPrefix: zh ? '删除团队失败' : 'Failed to delete team'
+      }
+    )
   }
   const handleAgentSubmit = async (data: { id: string; name: string; persona: string; bio: string }) => {
-    await apiPost('/api/agents', data as AnyRecord)
-    showToast(zh ? `智能体「${data.id}」已更新` : `Agent "${data.id}" updated`)
-    await load()
+    await run(
+      async () => {
+        await apiPost('/api/agents', data as AnyRecord)
+        await load()
+      },
+      {
+        successMessage: zh ? `智能体「${data.id}」已更新` : `Agent "${data.id}" updated`,
+        errorPrefix: zh ? '更新智能体失败' : 'Failed to update agent',
+        rethrow: true
+      }
+    )
   }
   const handleAddMember = async (teamId: string, agentId: string) => {
     if (!agentId) return
-    await apiPost('/api/teams/member', { teamId, agentId } as AnyRecord)
-    showToast(zh ? `${agentId} 已加入团队` : `${agentId} joined team`)
-    setMemberAgentId('')
-    await load()
+    await run(
+      async () => {
+        await apiPost('/api/teams/member', { teamId, agentId } as AnyRecord)
+        setMemberAgentId('')
+        await load()
+      },
+      {
+        successMessage: zh ? `${agentId} 已加入团队` : `${agentId} joined team`,
+        errorPrefix: zh ? '添加成员失败' : 'Failed to add member'
+      }
+    )
   }
   const handleRemoveMember = async (teamId: string, agentId: string) => {
-    await apiDelete(`/api/teams/member?teamId=${encodeURIComponent(teamId)}&agentId=${encodeURIComponent(agentId)}`, {})
-    showToast(zh ? `${agentId} 已移出团队` : `${agentId} removed from team`)
-    await load()
+    await run(
+      async () => {
+        await apiDelete(`/api/teams/member?teamId=${encodeURIComponent(teamId)}&agentId=${encodeURIComponent(agentId)}`, {})
+        setConfirmDelete(null)
+        await load()
+      },
+      {
+        successMessage: zh ? `${agentId} 已移出团队` : `${agentId} removed from team`,
+        errorPrefix: zh ? '移出成员失败' : 'Failed to remove member'
+      }
+    )
+  }
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return
+    if (confirmDelete.type === 'role') {
+      await handleRoleDelete()
+    } else if (confirmDelete.type === 'team') {
+      await handleTeamDelete()
+    } else if (confirmDelete.type === 'member') {
+      await handleRemoveMember(confirmDelete.teamId, confirmDelete.agentId)
+    }
   }
 
   const labels = zh
@@ -434,23 +506,36 @@ export default function Roles() {
       }
 
   return (
-    <PageShell contentClassName="flex flex-col gap-6">
-      <PageHead
-        title={labels.title}
-        subtitle={labels.subtitle}
-        actions={
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-              {labels.refresh}
-            </Button>
-          </div>
-        }
-      />
-
+    <PageShell
+      title={labels.title}
+      description={labels.subtitle}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+            {labels.refresh}
+          </Button>
+        </div>
+      }
+    >
       {toast ? (
-        <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-line bg-surface px-4 py-2 text-sm text-ink shadow-lg">
-          {toast}
+        <div
+          role={toast.tone === 'error' ? 'alert' : 'status'}
+          data-toast-tone={toast.tone}
+          className={cn(
+            'toast fixed bottom-4 right-4 z-[80] max-w-md rounded-lg border px-4 py-2.5 text-sm shadow-lg',
+            toast.tone === 'error'
+              ? 'border-danger-line bg-surface text-danger-text ring-1 ring-danger-line/40'
+              : 'border-line bg-surface text-ink'
+          )}
+          style={
+            toast.tone === 'error'
+              ? { backgroundImage: 'linear-gradient(var(--color-danger-tint), var(--color-danger-tint))' }
+              : undefined
+          }
+        >
+          {toast.message}
         </div>
       ) : null}
 
@@ -544,7 +629,7 @@ export default function Roles() {
                           <span className="truncate text-sm font-semibold text-ink">{name}</span>
                         </div>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => setTeamMemberMgr(team)} className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-ink" title={labels.manageMembers}>
+                          <button onClick={() => setTeamMemberMgrId(id)} className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-ink" title={labels.manageMembers}>
                             <Users className="h-3.5 w-3.5" />
                           </button>
                           <button onClick={() => setTeamDialog({ open: true, edit: team })} className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-ink" title={labels.edit}>
@@ -638,7 +723,7 @@ export default function Roles() {
         agent={agentDialog.agent} language={language} onSubmit={handleAgentSubmit} />
 
       {/* ── delete confirm */}
-      <Dialog open={!!confirmDelete} onOpenChange={v => { if (!v) setConfirmDelete(null) }}>
+      <Dialog open={!!confirmDelete} onOpenChange={v => { if (!v && !pending) setConfirmDelete(null) }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{labels.deleteConfirm} · {confirmDelete?.name}</DialogTitle>
@@ -648,20 +733,26 @@ export default function Roles() {
               <span className="font-medium text-danger">⚠ {labels.deleteWarn}</span>
             </p>
             <p className="mt-2 text-sm text-ink-3">
-              {zh ? `即将删除${confirmDelete?.type === 'role' ? '角色' : '团队'}「${confirmDelete?.name}」` : `Delete ${confirmDelete?.type} "${confirmDelete?.name}"`}
+              {confirmDelete?.type === 'member'
+                ? (zh
+                    ? `即将将成员「${confirmDelete.agentId}」移出团队「${confirmDelete.teamName}」`
+                    : `Remove member "${confirmDelete.agentId}" from team "${confirmDelete.teamName}"`)
+                : (zh
+                    ? `即将删除${confirmDelete?.type === 'role' ? '角色' : '团队'}「${confirmDelete?.name}」`
+                    : `Delete ${confirmDelete?.type} "${confirmDelete?.name}"`)}
             </p>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmDelete(null)}>{labels.cancel}</Button>
-            <Button variant="danger" onClick={() => confirmDelete?.type === 'role' ? handleRoleDelete() : handleTeamDelete()}>
-              {labels.delete}
+            <Button variant="ghost" onClick={() => setConfirmDelete(null)} disabled={pending}>{labels.cancel}</Button>
+            <Button variant="danger" onClick={() => void handleConfirmDelete()} disabled={pending}>
+              {confirmDelete?.type === 'member' ? labels.removeMember : labels.delete}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* ── team member manager */}
-      <Dialog open={!!teamMemberMgr} onOpenChange={v => { if (!v) setTeamMemberMgr(null) }}>
+      <Dialog open={!!teamMemberMgr} onOpenChange={v => { if (!v) { setTeamMemberMgrId(null); setMemberAgentId('') } }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{labels.members} · {textOf(teamMemberMgr?.name, '')}</DialogTitle>
@@ -674,6 +765,7 @@ export default function Roles() {
                   aria-label={labels.selectAgent}
                   value={memberAgentId}
                   onChange={e => setMemberAgentId(e.target.value)}
+                  disabled={pending}
                   className="flex-1 rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink"
                 >
                   <option value="">{labels.selectAgent}</option>
@@ -682,7 +774,11 @@ export default function Roles() {
                     return <option key={aid} value={aid}>{textOf(a.name, aid)}</option>
                   })}
                 </select>
-                <Button size="sm" onClick={() => teamMemberMgr && handleAddMember(textOf(teamMemberMgr.id, ''), memberAgentId)} disabled={!memberAgentId}>
+                <Button
+                  size="sm"
+                  onClick={() => teamMemberMgr && void handleAddMember(textOf(teamMemberMgr.id, ''), memberAgentId)}
+                  disabled={!memberAgentId || pending}
+                >
                   <Plus className="h-3.5 w-3.5" /> {labels.addMember}
                 </Button>
               </div>
@@ -695,8 +791,22 @@ export default function Roles() {
                         <Bot className="h-3.5 w-3.5 text-ink-4" />
                         <span className="text-sm text-ink">{mid}</span>
                       </div>
-                      <button type="button" onClick={() => teamMemberMgr && handleRemoveMember(textOf(teamMemberMgr.id, ''), mid)}
-                        className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-danger" aria-label={labels.removeMember} title={labels.removeMember}>
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() =>
+                          teamMemberMgr &&
+                          setConfirmDelete({
+                            type: 'member',
+                            teamId: textOf(teamMemberMgr.id, ''),
+                            teamName: textOf(teamMemberMgr.name, textOf(teamMemberMgr.id, '')),
+                            agentId: mid,
+                            name: mid
+                          })
+                        }
+                        className="rounded-md p-1 text-ink-4 hover:bg-surface-sunk hover:text-danger disabled:opacity-50"
+                        title={labels.removeMember}
+                      >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -708,7 +818,7 @@ export default function Roles() {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => { setTeamMemberMgr(null); setMemberAgentId('') }}>{labels.cancel}</Button>
+            <Button variant="ghost" onClick={() => { setTeamMemberMgrId(null); setMemberAgentId('') }}>{labels.cancel}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

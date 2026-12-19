@@ -11,14 +11,14 @@ import { Button } from '../components/ui/button'
 import {
   EmptyState,
   FilterBar,
-  LoadingState
+  LoadingState,
+  PageShell
 } from '../components/shell'
 import {
   AlertBanner,
   Card,
   MetricCard,
   MetricGrid,
-  PageHead,
   SectionTabs
 } from '@/components/ds'
 
@@ -211,27 +211,27 @@ export default function Extensions() {
   const appStatus = status?.clients || {}
 
   return (
-    <>
-      <PageHead
-        title={copy.extensions.title}
-        subtitle={copy.extensions.subtitle}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {copy.extensions.refresh}
-            </Button>
-            <Button variant="secondary" onClick={() => void importExtensions()} disabled={busy}>
-              <Download className="h-4 w-4" />
-              {copy.extensions.importAll}
-            </Button>
-            <Button onClick={() => void runDiff()} disabled={busy}>
-              <GitCompare className="h-4 w-4" />
-              {copy.extensions.diff}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={copy.extensions.title}
+      description={copy.extensions.subtitle}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+            {copy.extensions.refresh}
+          </Button>
+          <Button variant="secondary" onClick={() => void importExtensions()} disabled={busy}>
+            <Download className="h-4 w-4" />
+            {copy.extensions.importAll}
+          </Button>
+          <Button onClick={() => void runDiff()} disabled={busy}>
+            <GitCompare className="h-4 w-4" />
+            {copy.extensions.diff}
+          </Button>
+        </>
+      }
+    >
 
       {message ? (
         messageKind === 'error'
@@ -419,7 +419,7 @@ export default function Extensions() {
           />
         )}
       </Card>
-    </>
+    </PageShell>
   )
 }
 

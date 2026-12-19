@@ -16,9 +16,9 @@ import type { AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Card, MetricCard, MetricGrid, PageHead } from '@/components/ds'
+import { Card, MetricCard, MetricGrid } from '@/components/ds'
 
 interface ProjectOption {
   label: string
@@ -149,22 +149,39 @@ export default function Organon() {
     }
   }
 
+  const defaultSubtitle = isZh
+    ? '读侧稀疏上下文路由与免疫抗体引擎（可选联动）'
+    : 'Read-side sparse context router & immune engine (optional)'
+
+  const refreshAction = (
+    <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+      <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+      {isZh ? '刷新' : 'Refresh'}
+    </Button>
+  )
+
   if (loading && !payload) {
-    return <LoadingState variant="rows" label={isZh ? '加载 Organon 状态…' : 'Loading Organon…'} className="p-4" />
+    return (
+      <PageShell title="Organon" description={defaultSubtitle} actions={refreshAction}>
+        <LoadingState variant="rows" label={isZh ? '加载 Organon 状态…' : 'Loading Organon…'} className="p-4" />
+      </PageShell>
+    )
   }
   if (error) {
     return (
-      <ErrorState
-        variant="block"
-        title={isZh ? '加载失败' : 'Failed to load'}
-        description={error}
-        action={
-          <Button variant="secondary" onClick={() => void load()}>
-            <RefreshCw className="h-4 w-4" />
-            {isZh ? '重试' : 'Retry'}
-          </Button>
-        }
-      />
+      <PageShell title="Organon" description={defaultSubtitle} actions={refreshAction}>
+        <ErrorState
+          variant="block"
+          title={isZh ? '加载失败' : 'Failed to load'}
+          description={error}
+          action={
+            <Button variant="secondary" onClick={() => void load()}>
+              <RefreshCw className="h-4 w-4" />
+              {isZh ? '重试' : 'Retry'}
+            </Button>
+          }
+        />
+      </PageShell>
     )
   }
 
@@ -174,11 +191,7 @@ export default function Organon() {
 
   if (!available) {
     return (
-      <>
-        <PageHead
-          title="Organon"
-          subtitle={isZh ? '读侧稀疏上下文路由与免疫抗体引擎（可选联动）' : 'Read-side sparse context router & immune engine (optional)'}
-        />
+      <PageShell title="Organon" description={defaultSubtitle} actions={refreshAction}>
         <EmptyState
           icon={<Network className="h-6 w-6" />}
           title={isZh ? '未检测到本地 Organon (`orgn`)' : 'Local Organon (`orgn`) not detected'}
@@ -196,7 +209,7 @@ export default function Organon() {
           }
           className="p-6"
         />
-      </>
+      </PageShell>
     )
   }
 
@@ -213,42 +226,38 @@ export default function Organon() {
   const bridgeMode = textOf(amhBridge.mode, 'unavailable')
 
   return (
-    <>
-      <PageHead
-        title="Organon"
-        subtitle={textOf(meta.root) || (isZh ? '稀疏上下文引擎' : 'Sparse context engine')}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {projects.length > 0 && (
-              <select
-                aria-label={isZh ? '切换仓库' : 'Select workspace'}
-                value={selectedRoot}
-                onChange={(e) => setSelectedRoot(e.target.value)}
-                className="h-8 rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] px-2 text-xs text-ink"
-              >
-                <option value="">{isZh ? '默认仓库' : 'Default root'}</option>
-                {projects.map((p) => (
-                  <option key={p.root} value={p.root}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            <Button variant="secondary" onClick={() => void handlePrune()} disabled={busyAction !== ''}>
-              <Trash2 className="h-4 w-4" />
-              {isZh ? '修剪弱突触' : 'Prune'}
-            </Button>
-            <Button variant="secondary" onClick={() => void handleLaunchUi()} disabled={busyAction !== ''}>
-              <ExternalLink className="h-4 w-4" />
-              {status.uiRunning ? (isZh ? '打开星图' : 'Open Star-Map') : (isZh ? '启动完整星图' : 'Launch Star-Map')}
-            </Button>
-            <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-              {isZh ? '刷新' : 'Refresh'}
-            </Button>
-          </div>
-        }
-      />
+    <PageShell
+      title="Organon"
+      description={textOf(meta.root) || (isZh ? '稀疏上下文引擎' : 'Sparse context engine')}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {projects.length > 0 && (
+            <select
+              aria-label={isZh ? '切换仓库' : 'Select workspace'}
+              value={selectedRoot}
+              onChange={(e) => setSelectedRoot(e.target.value)}
+              className="h-8 rounded-md border border-[var(--color-line)] bg-[var(--color-surface)] px-2 text-xs text-ink"
+            >
+              <option value="">{isZh ? '默认仓库' : 'Default root'}</option>
+              {projects.map((p) => (
+                <option key={p.root} value={p.root}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button variant="secondary" onClick={() => void handlePrune()} disabled={busyAction !== ''}>
+            <Trash2 className="h-4 w-4" />
+            {isZh ? '修剪弱突触' : 'Prune'}
+          </Button>
+          <Button variant="secondary" onClick={() => void handleLaunchUi()} disabled={busyAction !== ''}>
+            <ExternalLink className="h-4 w-4" />
+            {status.uiRunning ? (isZh ? '打开星图' : 'Open Star-Map') : (isZh ? '启动完整星图' : 'Launch Star-Map')}
+          </Button>
+          {refreshAction}
+        </div>
+      }
+    >
 
       {notice && (
         <div
@@ -445,6 +454,6 @@ export default function Organon() {
           )}
         </Card>
       </div>
-    </>
+    </PageShell>
   )
 }

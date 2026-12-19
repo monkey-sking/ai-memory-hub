@@ -44,14 +44,15 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Chrome icon button — 32px square, ghost. The only button shape the topbar
-   and the sidebar footer use, so hierarchy comes from placement, not weight.
+   Chrome icon button — 44px square on mobile (<768px) for comfortable touch
+   targets, 32px square on desktop (>=768px). Ghost button shape shared across
+   topbar and sidebar footer so hierarchy comes from placement, not weight.
    Deliberately sets no `display`: call sites pair it with `grid`/`md:hidden`
    utilities, and this file is injected after the utility layer.
    --------------------------------------------------------------------------- */
 .hub-icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   flex: 0 0 auto;
   place-items: center;
   padding: 0;
@@ -63,6 +64,13 @@
   transition:
     background var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
+}
+
+@media (min-width: 768px) {
+  .hub-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .hub-icon-btn:hover:not(:disabled) {

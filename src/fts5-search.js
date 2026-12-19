@@ -9,6 +9,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readMemoryLifecycleOperations } from "./lib/io.js";
+import {
+  applyMemoryLifecycleOperations,
+  applyMemorySupersedeState,
+  buildMemorySupersededBy,
+  getMemoryIdentityKeys,
+  isMemoryFleeting,
+  isMemoryLifecycleVisible
+} from "./lib/memory-normalize.js";
 
 let DatabaseSync = null;
 try {
@@ -19,6 +28,7 @@ try {
 }
 
 const INDEX_DB_NAME = "search-index.db";
+const INDEX_SCHEMA_VERSION = "2";
 const SEARCH_SOURCE_FILES = [
   ["memories", "ledger.jsonl"],
   ["memories", "operations.jsonl"],
@@ -28,30 +38,24 @@ const SEARCH_SOURCE_FILES = [
   ["prompts", "templates.jsonl"]
 ];
 
-function readLifecycleStateOverrides(memoryDir) {
-  const opPath = path.join(memoryDir, "memories", "operations.jsonl");
-  const states = new Map();
-  const kinds = new Map();
-  if (!fs.existsSync(opPath)) return { states, kinds };
-  const ops = [];
-  for (const line of fs.readFileSync(opPath, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try { ops.push(JSON.parse(line)); } catch { /* skip */ }
-  }
-  ops.sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || "")));
-  for (const op of ops) {
-    const rid = String(op?.target?.recordId || "").trim().toLowerCase();
-    if (!rid) continue;
-    const prev = states.get(rid) || "active";
-    let next = op.patch?.lifecycle?.state || prev;
-    if ((op.action === "pin" || op.action === "review" || op.action === "promote") && prev !== "revoked") next = "active";
-    if (op.action === "supersede") next = "superseded";
-    if (op.action === "revoke") next = "revoked";
-    if (op.action === "archive") next = "archived";
-    states.set(rid, next);
-    if (op.patch?.kind) kinds.set(rid, String(op.patch.kind));
-  }
-  return { states, kinds };
+function normalizeLedgerRecordForLifecycle(record) {
+  const baseLifecycle = {
+    ...(record.metadata?.lifecycle || {}),
+    ...(record.lifecycle || {})
+  };
+  const supersedesFallback =
+    !record.metadata?.supersedes &&
+    !record.supersedes &&
+    !baseLifecycle.supersedes
+      ? (record.refs?.supersedes || record.metadata?.refs?.supersedes)
+      : undefined;
+  const mergedMetadata = {
+    ...(record.metadata || {}),
+    ...(Object.keys(baseLifecycle).length > 0 ? { lifecycle: baseLifecycle } : {}),
+    ...(!record.metadata?.expiresAt && record.expiresAt ? { expiresAt: record.expiresAt } : {}),
+    ...(supersedesFallback ? { supersedes: supersedesFallback } : {})
+  };
+  return { ...record, metadata: mergedMetadata };
 }
 
 /**
@@ -106,7 +110,7 @@ export function createSearchDb(memoryDir) {
         value TEXT
       )
     `);
-    setMeta(db, "schema_version", "1");
+    setMeta(db, "schema_version", INDEX_SCHEMA_VERSION);
     setMeta(db, "created_at", new Date().toISOString());
   }
 
@@ -149,9 +153,10 @@ function setMeta(db, key, value) {
 export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) {
   const fingerprint = computeSearchSourcesFingerprint(memoryDir);
   if (ifChanged) {
+    const storedVersion = getMeta(db, "schema_version");
     const storedFp = getMeta(db, "source_fingerprint");
     const storedTotalRaw = getMeta(db, "total_indexed");
-    if (storedFp && storedFp === fingerprint && storedTotalRaw !== null) {
+    if (storedVersion === INDEX_SCHEMA_VERSION && storedFp && storedFp === fingerprint && storedTotalRaw !== null) {
       const storedTotal = Number(storedTotalRaw);
       if (Number.isFinite(storedTotal) && storedTotal >= 0) {
         if (storedTotal === 0) {
@@ -180,45 +185,51 @@ export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) 
     // Clear existing index
     db.exec("DELETE FROM search_index");
 
-    // Index memories/ledger (fleeting staged records go to entity_type='fleeting', formal memories to 'memory')
-    const { states: opStates, kinds: opKinds } = readLifecycleStateOverrides(memoryDir);
+    // Index memories/ledger: only active formal memories ('memory') and non-expired fleeting records ('fleeting').
+    // Revoked, superseded, archived, stale, and expired records are omitted from search_index.
     const ledgerPath = path.join(memoryDir, "memories", "ledger.jsonl");
     if (fs.existsSync(ledgerPath)) {
       const lines = fs.readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean);
+      const rawRecords = [];
       for (const line of lines) {
         try {
           const record = JSON.parse(line);
-          if (!record.id) continue;
-          const idKey = String(record.id).trim().toLowerCase();
-          const localKey = String(record.localEventId || "").trim().toLowerCase();
-          const effectiveState =
-            opStates.get(idKey) ||
-            (localKey ? opStates.get(localKey) : "") ||
-            record.lifecycle?.state ||
-            record.metadata?.lifecycle?.state ||
-            "active";
-          const effectiveKind =
-            opKinds.get(idKey) ||
-            (localKey ? opKinds.get(localKey) : "") ||
-            record.kind ||
-            record.metadata?.kind ||
-            "";
-          const entityType = effectiveState === "fleeting" ? "fleeting" : "memory";
-          const content = tokenizeChinese(record.text || "");
-          const title = tokenizeChinese(record.metadata?.title || "");
-          const tags = Array.isArray(record.tags) ? record.tags.join(" ") : "";
-          insertStmt.run(
-            entityType,
-            String(record.id),
-            title,
-            content,
-            String(effectiveKind),
-            String(record.project || ""),
-            tokenizeChinese(tags),
-            String(record.ts || "")
-          );
-          indexed++;
+          if (!record || !record.id) continue;
+          rawRecords.push(normalizeLedgerRecordForLifecycle(record));
         } catch { /* skip malformed lines */ }
+      }
+      const operations = readMemoryLifecycleOperations(memoryDir);
+      const lifecycleRecords = applyMemoryLifecycleOperations(rawRecords, operations, getMemoryIdentityKeys);
+      const supersededBy = buildMemorySupersededBy(lifecycleRecords);
+      const resolvedRecords = lifecycleRecords.map((record) => applyMemorySupersedeState(record, supersededBy));
+
+      for (const record of resolvedRecords) {
+        let entityType = "";
+        if (isMemoryLifecycleVisible(record)) {
+          entityType = "memory";
+        } else if (isMemoryFleeting(record)) {
+          entityType = "fleeting";
+        } else {
+          continue;
+        }
+        const effectiveKind = record.kind || record.metadata?.kind || "";
+        const content = tokenizeChinese(record.text || "");
+        const title = tokenizeChinese(record.metadata?.title || "");
+        const rawTags = Array.isArray(record.tags)
+          ? record.tags
+          : (Array.isArray(record.metadata?.tags) ? record.metadata.tags : []);
+        const tags = rawTags.join(" ");
+        insertStmt.run(
+          entityType,
+          String(record.id),
+          title,
+          content,
+          String(effectiveKind),
+          String(record.project || record.metadata?.project || ""),
+          tokenizeChinese(tags),
+          String(record.ts || "")
+        );
+        indexed++;
       }
     }
 
@@ -321,6 +332,7 @@ export function rebuildIndexDetailed(db, memoryDir, { ifChanged = false } = {}) 
       }
     }
 
+    setMeta(db, "schema_version", INDEX_SCHEMA_VERSION);
     setMeta(db, "source_fingerprint", fingerprint);
     setMeta(db, "last_rebuilt", new Date().toISOString());
     setMeta(db, "total_indexed", String(indexed));

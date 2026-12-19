@@ -12,6 +12,16 @@ import { POLICY_OPERATIONS } from "../lib/constants.js";
 import { ensureHub } from "../lib/entity-models.js";
 import { readProjects, readTasks, readWorkflows } from "../lib/entity-repo.js";
 import { sendErrorEnvelope, sendHtml, sendJson, sendPlain } from "../lib/http.js";
+import {
+  generateDashboardSessionToken,
+  injectSessionTokenIntoHtml,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteFetch,
+  isJsonContentType,
+  isStateChangingMethod,
+  isValidSessionToken
+} from "../lib/dashboard-security.js";
 import { readAgentById, readAgents, readPolicyRules, readRoleById, readRoles, readTeamById, readTeams, withHubLock, writeAgent, writeRole, writeTeam } from "../lib/io.js";
 import { getRoleRegistryFile, getTeamRegistryFile } from "../lib/registry-paths.js";
 import { renderDashboard, sendStaticAsset, sendStaticFile } from "../lib/tools-detect.js";
@@ -28,7 +38,7 @@ import { doctorSkillProjections, syncSkillProjections } from "../shared-skill-ma
 import { readSkillPackManifest } from "../shared-skill-pack.js";
 import { disableProjectSkill, getSkillLifecycleState, loadProjectSkillManifest, selectProjectSkillVersion, selectProjectSkills, setProjectSkill } from "../shared-skill-project.js";
 import { aggregateSkillSources, defaultSkillRoots, scanSkillRoots } from "../shared-skill-scan.js";
-import { withPreparedSkillSource } from "../shared-skill-sources.js";
+import { SkillSourceValidationError, withPreparedSkillSource } from "../shared-skill-sources.js";
 import { importSharedPack, importSharedSkill, listSharedSkillPackages } from "../shared-skills.js";
 import { writeFileAtomic } from "../atomic-write.js";
 import { createSearchDb, getIndexStats, querySearchIndex } from "../fts5-search.js";
@@ -77,7 +87,8 @@ export function appCommand(argv, deps) {
   const port = Number(getOption(argv, "--port") || 38787);
   const config = loadConfig();
   ensureHub(config.memoryDir);
-  const realtime = dashboardRealtime.createDashboardRealtime(config.memoryDir);
+  const sessionToken = generateDashboardSessionToken();
+  const realtime = dashboardRealtime.createDashboardRealtime(config.memoryDir, { sessionToken });
   const broadcastDashboardUpdate = (reason) => realtime.broadcastSnapshot(reason);
   const backgroundQueue = getBackgroundQueue({
     onProgress: (task) => {
@@ -89,6 +100,17 @@ export function appCommand(argv, deps) {
       }
     }
   });
+
+  const getBoundAddress = () => {
+    const addr = server.address();
+    if (addr && typeof addr === "object") {
+      return {
+        host: addr.address || host,
+        port: addr.port || port
+      };
+    }
+    return { host, port };
+  };
 
   const server = http.createServer(async (req, res) => {
     const requestStartedAt = Date.now();
@@ -109,8 +131,31 @@ export function appCommand(argv, deps) {
       }
     });
     try {
-      const url = new URL(req.url || "/", `http://${host}:${port}`);
+      const bound = getBoundAddress();
+      const url = new URL(req.url || "/", `http://${bound.host}:${bound.port}`);
       const rawPathname = String(req.url || "/").split(/[?#]/, 1)[0] || "/";
+      const isApiRequest = url.pathname.startsWith("/api/");
+
+      if (!isAllowedHost(req.headers.host, bound.host, bound.port)) {
+        return isApiRequest
+          ? sendErrorEnvelope(res, 403, "Forbidden: invalid Host header")
+          : sendPlain(res, "Forbidden", 403);
+      }
+
+      if (isApiRequest) {
+        if (req.headers.origin !== undefined && !isAllowedOrigin(req.headers.origin, bound.host, bound.port)) {
+          return sendErrorEnvelope(res, 403, "Forbidden: invalid Origin header");
+        }
+        if (isCrossSiteFetch(req.headers["sec-fetch-site"])) {
+          return sendErrorEnvelope(res, 403, "Forbidden: cross-site request blocked");
+        }
+        if (!isValidSessionToken(req.headers["x-amh-token"], sessionToken)) {
+          return sendErrorEnvelope(res, 401, "Unauthorized: missing or invalid session token");
+        }
+        if (isStateChangingMethod(req.method) && !isJsonContentType(req.headers["content-type"])) {
+          return sendErrorEnvelope(res, 415, "Unsupported Media Type: Content-Type must be application/json");
+        }
+      }
       if ((req.method === "GET" || req.method === "HEAD") && rawPathname.startsWith("/assets/")) {
         return sendStaticAsset(res, rawPathname);
       }
@@ -118,7 +163,7 @@ export function appCommand(argv, deps) {
         return sendStaticFile(res, rawPathname);
       }
       if (req.method === "GET" && url.pathname === "/api/dashboard") {
-        return sendJson(res, dashboardRealtime.getDashboardSnapshot(config.memoryDir));
+        return sendJson(res, await dashboardRealtime.getDashboardSnapshotAsync(config.memoryDir));
       }
       if (req.method === "GET" && url.pathname === "/api/dashboard/overview") {
         return sendJson(res, dashboardRealtime.getDashboardOverview(config.memoryDir));
@@ -174,14 +219,31 @@ export function appCommand(argv, deps) {
         return sendJson(res, { skills, groups: aggregateSkillSources(skills) });
       }
       if (req.method === "POST" && url.pathname === "/api/skills/install") {
+        const originHeader = req.headers.origin;
+        if (originHeader !== undefined && !isTrustedLocalOrigin(originHeader, host)) {
+          return sendJson(res, { error: "Untrusted Origin header" }, 403);
+        }
+        const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+        if (contentType !== "application/json") {
+          return sendJson(res, { error: "Content-Type must be application/json" }, 415);
+        }
         const body = await readRequestJson(req);
         if ((!body.path || typeof body.path !== "string") && (!body.source || typeof body.source !== "string")) return sendJson(res, { error: "path or source is required" }, 400);
-        const imported = await withPreparedSkillSource(config.memoryDir, body.source || body.path, { ref: body.ref || "" }, async (prepared) => {
-          const pack = await readSkillPackManifest(prepared.path);
-          return pack
-            ? importSharedPack(config.memoryDir, prepared.path, { source: prepared.source })
-            : importSharedSkill(config.memoryDir, prepared.path, { id: body.id, version: body.version || "1.0.0", source: prepared.source });
-        });
+        if (body.ref !== undefined && typeof body.ref !== "string") return sendJson(res, { error: "ref must be a string" }, 400);
+        let imported;
+        try {
+          imported = await withPreparedSkillSource(config.memoryDir, body.source || body.path, { ref: body.ref || "" }, async (prepared) => {
+            const pack = await readSkillPackManifest(prepared.path);
+            return pack
+              ? importSharedPack(config.memoryDir, prepared.path, { source: prepared.source })
+              : importSharedSkill(config.memoryDir, prepared.path, { id: body.id, version: body.version || "1.0.0", source: prepared.source });
+          });
+        } catch (error) {
+          if (error instanceof SkillSourceValidationError || error?.code === "INVALID_SKILL_SOURCE") {
+            return sendJson(res, { error: error.message }, 400);
+          }
+          throw error;
+        }
         let manifest = null;
         let synced = [];
         if (body.project) {
@@ -560,7 +622,7 @@ export function appCommand(argv, deps) {
         return sendJson(res, dashboardCostSessions.getCostSessions());
       }
       if (req.method === "GET" && url.pathname === "/api/worktrees") {
-        return sendJson(res, dashboardWorktrees.getDashboardWorktrees(config.memoryDir));
+        return sendJson(res, await dashboardWorktrees.getDashboardWorktreesAsync(config.memoryDir));
       }
       if (req.method === "GET" && url.pathname === "/api/collaboration") {
         return sendJson(res, dashboardCollaboration.getDashboardCollaboration(config.memoryDir, url.searchParams.get("actor") || "all"));
@@ -862,6 +924,13 @@ export function appCommand(argv, deps) {
         broadcastDashboardUpdate("settings:update");
         return sendJson(res, { ok: true, settings });
       }
+      if (req.method === "GET" && url.pathname === "/api/health/ping") {
+        return sendJson(res, {
+          ok: true,
+          status: "ok",
+          timestamp: new Date().toISOString()
+        });
+      }
       if (req.method === "GET" && url.pathname === "/api/health") {
         const diagnostic = dashboardHealth.buildMemoryHealthDiagnostic(config, { issueLimit: 10 });
         return sendJson(res, {
@@ -1091,17 +1160,23 @@ export function appCommand(argv, deps) {
         return sendPlain(res, "Not Found", 404);
       }
       if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
-        return sendHtml(res, renderDashboard());
+        return sendHtml(res, injectSessionTokenIntoHtml(renderDashboard(), sessionToken));
       }
       return sendJson(res, { error: "not found" }, 404);
     } catch (error) {
-      console.error(`[req-error] ${requestMethod} ${requestRawPath}:`, error);
-      return sendErrorEnvelope(res, 500, error?.message || String(error), process.env.AMH_DEBUG === "1" ? String(error?.stack || "") : undefined);
+      const status = Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 600
+        ? error.statusCode
+        : 500;
+      if (status >= 500) {
+        console.error(`[req-error] ${requestMethod} ${requestRawPath}:`, error);
+      }
+      return sendErrorEnvelope(res, status, error?.message || String(error), process.env.AMH_DEBUG === "1" ? String(error?.stack || "") : undefined);
     }
   });
 
   server.on("upgrade", (req, socket) => {
-    realtime.handleUpgrade(req, socket, host, port);
+    const bound = getBoundAddress();
+    realtime.handleUpgrade(req, socket, bound.host, bound.port);
   });
 
   const stopDashboardWatcher = dashboardRealtime.watchDashboardState(config.memoryDir, broadcastDashboardUpdate);
@@ -1111,6 +1186,22 @@ export function appCommand(argv, deps) {
   });
 
   server.listen(port, host, () => {
-    console.log(`AI Memory Hub app: http://${host}:${port}`);
+    const bound = getBoundAddress();
+    console.log(`AI Memory Hub app: http://${host}:${bound.port}`);
   });
+}
+
+function isTrustedLocalOrigin(originHeader, serverHost) {
+  let parsed;
+  try {
+    parsed = new URL(String(originHeader));
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const normalizedHost = String(serverHost || "").toLowerCase();
+  return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || (normalizedHost !== "" && hostname === normalizedHost);
 }

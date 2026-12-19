@@ -3,15 +3,10 @@
 
 import path from "node:path";
 import {
-  bootstrapEntityEventsFromProjection,
-  readEntityEvents,
-  replayEntityEvents,
+  readEntityProjectionOrReplay,
   writeEntityRecords
 } from "./entity-store.js";
 import {
-  normalizeTask,
-  normalizeWorkflow,
-  normalizeProject,
   updateWorkflow,
   getTaskEventStoreDefinition,
   getWorkflowEventStoreDefinition,
@@ -30,14 +25,7 @@ import { appendJsonl } from "../event-writer.js";
 // entity-models / cli / event-writer) so the dependency graph stays acyclic.
 
 export function readTasks(memoryDir) {
-  bootstrapEntityEventsFromProjection(memoryDir, getTaskEventStoreDefinition());
-  const events = readEntityEvents(memoryDir, getTaskEventStoreDefinition());
-  if (events.length > 0) {
-    return replayEntityEvents(events, getTaskEventStoreDefinition());
-  }
-  return readEvents(getTasksFile(memoryDir))
-    .map(normalizeTask)
-    .filter((task) => task.id && task.title);
+  return readEntityProjectionOrReplay(memoryDir, getTaskEventStoreDefinition());
 }
 
 export function writeTasks(memoryDir, tasks) {
@@ -45,16 +33,7 @@ export function writeTasks(memoryDir, tasks) {
 }
 
 export function readWorkflows(memoryDir) {
-  bootstrapEntityEventsFromProjection(memoryDir, getWorkflowEventStoreDefinition());
-  const events = readEntityEvents(memoryDir, getWorkflowEventStoreDefinition());
-  let workflows = [];
-  if (events.length > 0) {
-    workflows = replayEntityEvents(events, getWorkflowEventStoreDefinition());
-  } else {
-    workflows = readEvents(getWorkflowsFile(memoryDir))
-      .map(normalizeWorkflow)
-      .filter((workflow) => workflow.id && workflow.title);
-  }
+  const workflows = readEntityProjectionOrReplay(memoryDir, getWorkflowEventStoreDefinition());
 
   // Phase 5: Apply derived status for workflows that opted in.
   // Read the nodes file at most once and only when needed.
@@ -85,14 +64,7 @@ export function writeWorkflows(memoryDir, workflows) {
 }
 
 export function readProjects(memoryDir) {
-  bootstrapEntityEventsFromProjection(memoryDir, getProjectEventStoreDefinition());
-  const events = readEntityEvents(memoryDir, getProjectEventStoreDefinition());
-  if (events.length > 0) {
-    return replayEntityEvents(events, getProjectEventStoreDefinition());
-  }
-  return readEvents(getProjectsFile(memoryDir))
-    .map(normalizeProject)
-    .filter((project) => project.id && project.name);
+  return readEntityProjectionOrReplay(memoryDir, getProjectEventStoreDefinition());
 }
 
 export function writeProjects(memoryDir, projects) {
@@ -198,13 +170,21 @@ export function deriveWorkflowStatusFromNodes(nodes) {
   return "open";
 }
 
-export function isRadioLinkedToClosedSource(memoryDir, message) {
-  if (isRadioTargetingClosedSession(memoryDir, message)) return true;
+export function isRadioLinkedToClosedSource(memoryDir, message, snapshot = null) {
+  if (isRadioTargetingClosedSession(memoryDir, message, snapshot)) return true;
   const refs = [message?.thread, message?.replyTo]
     .map((value) => String(value || "").trim())
     .filter(Boolean);
   if (refs.length === 0) {
     return false;
+  }
+  if (snapshot) {
+    const closedTaskIds = snapshot.getClosedTaskIds();
+    if (refs.some((ref) => closedTaskIds.has(ref))) {
+      return true;
+    }
+    const closedWorkflowIds = snapshot.getClosedWorkflowIds();
+    return refs.some((ref) => closedWorkflowIds.has(ref));
   }
   const refSet = new Set(refs);
   const closedTask = readTasks(memoryDir)

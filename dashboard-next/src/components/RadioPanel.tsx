@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Send, Search, X, AlertCircle, Reply, Star } from 'lucide-react'
 import type { AnyRecord } from '@/lib/api'
 import type { AppLanguage } from '@/lib/i18n'
-import { formatDate, formatRelativeTime } from '@/lib/api'
+import { apiPost, formatDate, formatRelativeTime } from '@/lib/api'
 import { VirtualizedList } from './VirtualizedList'
 import { EmptyState, Panel } from '@/components/shell'
 import { ListRow, LIST_ROW_HEIGHT } from './ListRow'
@@ -163,12 +163,7 @@ export function RadioPanel({ radio, visibleProjects, copy, onRefresh, hasMore = 
     setBusy('send')
     setError('')
     try {
-      const response = await fetch('/api/radio/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, text })
-      })
-      if (!response.ok) throw new Error('Failed to send message')
+      await apiPost('/api/radio/send', { ...form, text })
       setForm(value => ({ ...value, text: '', thread: '', replyTo: '' }))
       setComposeOpen(false)
       await onRefresh()
@@ -184,12 +179,7 @@ export function RadioPanel({ radio, visibleProjects, copy, onRefresh, hasMore = 
     setBusy(`promote:${id}`)
     setError('')
     try {
-      const response = await fetch('/api/radio/promote', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id })
-      })
-      if (!response.ok) throw new Error('Failed to promote message')
+      await apiPost('/api/radio/promote', { id })
       await onRefresh()
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError))

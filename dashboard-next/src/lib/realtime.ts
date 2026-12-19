@@ -1,3 +1,5 @@
+import { getSessionToken } from './api'
+
 export type RealtimeStatus = 'connecting' | 'connected' | 'reconnecting' | 'closed'
 
 type RealtimeEnvelope = {
@@ -18,7 +20,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function getRealtimeUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${window.location.host}/ws`
+  const token = getSessionToken()
+  const query = token ? `?token=${encodeURIComponent(token)}` : ''
+  return `${protocol}//${window.location.host}/ws${query}`
 }
 
 export function createDashboardRealtimeClient({

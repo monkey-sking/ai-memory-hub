@@ -209,18 +209,31 @@ export function taskClaimCommand(argv, deps) {
   deps.ensureHub(config.memoryDir);
   const ttlMs = deps.getClaimTtlMs(config);
   // P1 linkage: if the current claim is stale, the previous assignee should drop back to idle.
-  const preTask = readTasks(config.memoryDir).find((t) => t.id === id);
-  const staleAssignee = preTask && deps.isClaimStale(preTask, Date.parse(new Date().toISOString()), ttlMs) ? (preTask.assignee || "") : "";
+  let staleAssignee = "";
   const task = deps.withHubLock(config.memoryDir, "task-claim", () => {
     return deps.updateTask(config.memoryDir, id, (current) => {
       const nowIso = new Date().toISOString();
       const nowMs = Date.parse(nowIso);
       let next = current;
+      let releasedStaleClaim = false;
       // Auto-release a stale claim before allowing a new one (Cumora-style self-heal).
       if (deps.isClaimStale(current, nowMs, ttlMs)) {
+        staleAssignee = current.assignee || "";
         next = deps.releaseStaleClaim(current, nowIso);
+        releasedStaleClaim = true;
       }
-      const alreadyClaimed = next.status === "claimed";
+      if (["done", "cancelled", "in_progress"].includes(next.status)) {
+        throw new Error(`Cannot claim task ${id}: task is ${next.status}.`);
+      }
+      if (next.status === "claimed" && next.assignee !== by) {
+        throw new Error(`Cannot claim task ${id}: already claimed by ${next.assignee || "unknown"}.`);
+      }
+      const isRenewal = !releasedStaleClaim && next.status === "claimed" && next.assignee === by;
+      const noteText = releasedStaleClaim
+        ? `Re-claimed by ${by} (previous claim${staleAssignee ? ` by ${staleAssignee}` : ""} expired/released).`
+        : isRenewal
+          ? `Claim renewed by ${by}.`
+          : `Claimed by ${by}.`;
       return {
         ...next,
         status: "claimed",
@@ -230,7 +243,7 @@ export function taskClaimCommand(argv, deps) {
         updatedAt: nowIso,
         notes: [
           ...(next.notes || []),
-          deps.createTaskNote(by, alreadyClaimed ? `Re-claimed by ${by} (previous claim expired/released).` : `Claimed by ${by}.`)
+          deps.createTaskNote(by, noteText)
         ]
       };
     });
@@ -510,54 +523,56 @@ export function taskArchiveCommand(argv, deps) {
   
   const cutoffTime = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   console.log(`Archiving tasks completed before ${cutoffTime.toISOString()} (older than ${days} days)...`);
-  
-  const tasks = readTasks(config.memoryDir);
-  const tasksToArchive = tasks.filter(task => {
-    if (task.status !== "done") return false;
-    const dateStr = task.completedAt || task.updatedAt || task.createdAt || "";
-    if (!dateStr) return false;
-    const date = new Date(dateStr);
-    return date < cutoffTime;
-  });
-  
-  if (tasksToArchive.length === 0) {
-    console.log("No completed tasks found matching the archiving criteria.");
-    return;
-  }
-  
-  console.log(`Found ${tasksToArchive.length} completed task(s) to archive.`);
-  
-  const archiveIds = new Set(tasksToArchive.map(t => t.id));
-  const eventsFile = getEntityEventsFile(config.memoryDir, getTaskEventStoreDefinition());
-  const archiveEventsFile = path.join(config.memoryDir, "tasks", "events-archive.jsonl");
-  const archiveTasksFile = path.join(config.memoryDir, "tasks", "tasks-archive.jsonl");
-  
-  // Read all events
-  const allEvents = readEvents(eventsFile);
-  const keepEvents = [];
-  const archiveEvents = [];
-  
-  for (const event of allEvents) {
-    if (archiveIds.has(event.entityId)) {
-      archiveEvents.push(event);
-    } else {
-      keepEvents.push(event);
+
+  return deps.withHubLock(config.memoryDir, "task-archive", () => {
+    const tasks = readTasks(config.memoryDir);
+    const tasksToArchive = tasks.filter(task => {
+      if (task.status !== "done") return false;
+      const dateStr = task.completedAt || task.updatedAt || task.createdAt || "";
+      if (!dateStr) return false;
+      const date = new Date(dateStr);
+      return date < cutoffTime;
+    });
+
+    if (tasksToArchive.length === 0) {
+      console.log("No completed tasks found matching the archiving criteria.");
+      return;
     }
-  }
-  
-  console.log(`Moving ${archiveEvents.length} event(s) to archive...`);
-  
-  // Write files
-  ensureDir(path.dirname(archiveEventsFile));
-  fs.appendFileSync(archiveEventsFile, archiveEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
-  fs.appendFileSync(archiveTasksFile, tasksToArchive.map(t => JSON.stringify(t)).join("\n") + "\n", "utf8");
-  writeFileAtomic(eventsFile, keepEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
-  
-  // Re-materialize task projection
-  materializeEntityProjection(config.memoryDir, getTaskEventStoreDefinition());
-  
-  console.log(`Successfully archived ${tasksToArchive.length} task(s).`);
-  console.log(`Active task events left: ${keepEvents.length}.`);
+
+    console.log(`Found ${tasksToArchive.length} completed task(s) to archive.`);
+
+    const archiveIds = new Set(tasksToArchive.map(t => t.id));
+    const eventsFile = getEntityEventsFile(config.memoryDir, getTaskEventStoreDefinition());
+    const archiveEventsFile = path.join(config.memoryDir, "tasks", "events-archive.jsonl");
+    const archiveTasksFile = path.join(config.memoryDir, "tasks", "tasks-archive.jsonl");
+
+    // Read all events
+    const allEvents = readEvents(eventsFile);
+    const keepEvents = [];
+    const archiveEvents = [];
+
+    for (const event of allEvents) {
+      if (archiveIds.has(event.entityId)) {
+        archiveEvents.push(event);
+      } else {
+        keepEvents.push(event);
+      }
+    }
+
+    console.log(`Moving ${archiveEvents.length} event(s) to archive...`);
+
+    // Write files
+    ensureDir(path.dirname(archiveEventsFile));
+    fs.appendFileSync(archiveEventsFile, archiveEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    fs.appendFileSync(archiveTasksFile, tasksToArchive.map(t => JSON.stringify(t)).join("\n") + "\n", "utf8");
+    writeFileAtomic(eventsFile, keepEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
+
+    // Re-materialize task projection
+    materializeEntityProjection(config.memoryDir, getTaskEventStoreDefinition());
+
+    console.log(`Successfully archived ${tasksToArchive.length} task(s).`);
+    console.log(`Active task events left: ${keepEvents.length}.`);
+  }, config.sync.lockStaleMs);
 }
 
 

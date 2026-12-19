@@ -9,6 +9,67 @@ import path from "node:path";
 
 const DAEMON_DEFAULT_TOOLS = ["codex", "gemini", "claude"];
 
+const DAEMON_WATCH_TARGETS = [
+  { dir: "radio", file: "messages.jsonl" },
+  { dir: "tasks", file: "events.jsonl" },
+  { dir: "inbox", file: "events.jsonl" }
+];
+
+export function createDaemonCycleRunner(cycleFn, { isStopping = () => false } = {}) {
+  let inFlight = false;
+  let pending = false;
+
+  return async function runCycle() {
+    if (isStopping()) {
+      return;
+    }
+    if (inFlight) {
+      pending = true;
+      return;
+    }
+    inFlight = true;
+    try {
+      do {
+        pending = false;
+        if (isStopping()) {
+          break;
+        }
+        await cycleFn();
+      } while (pending && !isStopping());
+    } finally {
+      inFlight = false;
+    }
+  };
+}
+
+export function createDaemonWatchers(memoryDir, onFileChange, { watch = fs.watch } = {}) {
+  const watchers = [];
+  for (const { dir, file } of DAEMON_WATCH_TARGETS) {
+    const targetDir = path.join(memoryDir, dir);
+    const targetFile = path.join(targetDir, file);
+    try {
+      ensureDir(targetDir);
+      if (!fs.existsSync(targetFile)) {
+        writeFileAtomic(targetFile, "", "utf8");
+      }
+      const watcher = watch(targetDir, { persistent: false }, (eventType, filename) => {
+        if (eventType !== "change" && eventType !== "rename") {
+          return;
+        }
+        if (filename != null) {
+          const changedName = path.basename(String(filename));
+          if (changedName !== file) {
+            return;
+          }
+        }
+        onFileChange(file, targetFile, eventType);
+      });
+      watchers.push(watcher);
+    } catch { /* file watch not available */ }
+  }
+  return watchers;
+}
+
 export function daemonCommand(argv, deps) {
   const action = argv[0] && !argv[0].startsWith("--") ? argv[0] : "";
   if (action === "status") {
@@ -83,7 +144,7 @@ export function daemonCommand(argv, deps) {
   let iteration = checkpointStats.cycle;
   let timer = null;
   let stopping = false;
-  const runCycle = async () => {
+  const executeCycle = async () => {
     if (stopping) {
       return;
     }
@@ -212,6 +273,7 @@ export function daemonCommand(argv, deps) {
 
     console.log("");
   };
+  const runCycle = createDaemonCycleRunner(executeCycle, { isStopping: () => stopping });
 
   const stop = (signal) => {
     if (stopping) {
@@ -260,31 +322,13 @@ export function daemonCommand(argv, deps) {
     }, watchDebounceMs);
   };
 
-  const watchFiles = [
-    path.join(config.memoryDir, "radio", "messages.jsonl"),
-    path.join(config.memoryDir, "tasks", "events.jsonl"),
-    path.join(config.memoryDir, "inbox", "events.jsonl")
-  ];
-
-  const watchers = [];
-  for (const file of watchFiles) {
-    try {
-      ensureDir(path.dirname(file));
-      if (!fs.existsSync(file)) {
-        writeFileAtomic(file, "", "utf8");
-      }
-      const watcher = fs.watch(file, { persistent: false }, (eventType) => {
-        if (eventType === "change" || eventType === "rename") {
-          console.log(`[${new Date().toISOString()}] Change detected in ${path.basename(file)}, scheduling cycle...`);
-          triggerCycle();
-        }
-      });
-      watchers.push(watcher);
-    } catch { /* file watch not available */ }
-  }
+  const watchers = createDaemonWatchers(config.memoryDir, (fileName) => {
+    console.log(`[${new Date().toISOString()}] Change detected in ${fileName}, scheduling cycle...`);
+    triggerCycle();
+  });
 
   if (watchers.length > 0) {
-    console.log(`Watching ${watchers.length} file(s) for changes (event-driven mode).`);
+    console.log(`Watching ${watchers.length} directory/directories for changes (event-driven mode).`);
   }
 }
 

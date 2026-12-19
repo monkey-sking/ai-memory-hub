@@ -92,16 +92,36 @@ function getFreePort() {
   });
 }
 
+const rawFetch = globalThis.fetch.bind(globalThis);
+let activeDashboardToken = "";
+
+function fetch(input, init = {}) {
+  const urlString = String(input);
+  if (activeDashboardToken && urlString.includes("/api/")) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("X-AMH-Token")) {
+      headers.set("X-AMH-Token", activeDashboardToken);
+    }
+    return rawFetch(input, { ...init, headers });
+  }
+  return rawFetch(input, init);
+}
+
 async function waitForServer(port, child) {
-  const url = `http://127.0.0.1:${port}/api/status`;
+  const url = `http://127.0.0.1:${port}/`;
   for (let attempt = 0; attempt < 50; attempt++) {
     if (child.exitCode !== null) {
       throw new Error(`dashboard exited early with code ${child.exitCode}`);
     }
     try {
-      const res = await fetch(url);
+      const res = await rawFetch(url);
       if (res.ok) {
-        return;
+        const html = await res.text();
+        const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+        if (match) {
+          activeDashboardToken = match[1];
+          return activeDashboardToken;
+        }
       }
     } catch {
       // retry until the server is listening
@@ -240,14 +260,16 @@ function createSocketReader(socket) {
   };
 }
 
-async function openWebSocket(port) {
+async function openWebSocket(port, token = activeDashboardToken) {
   const socket = net.connect({ host: "127.0.0.1", port });
   await once(socket, "connect");
   const reader = createSocketReader(socket);
   const key = crypto.randomBytes(16).toString("base64");
+  const wsPath = token ? `/ws?token=${encodeURIComponent(token)}` : "/ws";
   socket.write([
-    "GET /ws HTTP/1.1",
+    `GET ${wsPath} HTTP/1.1`,
     `Host: 127.0.0.1:${port}`,
+    `Origin: http://127.0.0.1:${port}`,
     "Upgrade: websocket",
     "Connection: Upgrade",
     `Sec-WebSocket-Key: ${key}`,
@@ -1158,6 +1180,53 @@ test("dashboard health API returns structured diagnostics and repair suggestions
     }
     assert.deepEqual(stderr, []);
   });
+});
+
+test("dashboard health ping endpoint returns lightweight stateless liveness payload", async () => {
+  await withHub(async (memoryDir) => {
+    const port = await getFreePort();
+    const child = spawn(process.execPath, [cliPath, "app", "--port", String(port)], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        AI_MEMORY_DIR: memoryDir
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true
+    });
+    const stderr = [];
+    child.stderr.on("data", (chunk) => stderr.push(String(chunk)));
+    try {
+      await waitForServer(port, child);
+      const res = await fetch(`http://127.0.0.1:${port}/api/health/ping`);
+      assert.equal(res.status, 200);
+      const rawBody = await res.text();
+      assert.ok(
+        Buffer.byteLength(rawBody, "utf8") < 120,
+        `Expected /api/health/ping payload to be < 120 bytes, got ${Buffer.byteLength(rawBody, "utf8")}`
+      );
+      const payload = JSON.parse(rawBody);
+      assert.equal(payload.ok, true);
+      assert.equal(payload.status, "ok");
+      assert.equal(typeof payload.timestamp, "string");
+      assert.ok(!Number.isNaN(Date.parse(payload.timestamp)), `Invalid ISO timestamp: ${payload.timestamp}`);
+      assert.equal(new Date(payload.timestamp).toISOString(), payload.timestamp);
+      assert.equal("report" in payload, false);
+      assert.equal("analysis" in payload, false);
+    } finally {
+      await stopServer(child);
+    }
+    assert.deepEqual(stderr, []);
+  });
+});
+
+test("Layout.tsx polls lightweight /api/health/ping instead of full /api/health", async () => {
+  const layoutSource = await fs.readFile(
+    path.join(repoRoot, "dashboard-next", "src", "components", "Layout.tsx"),
+    "utf8"
+  );
+  assert.match(layoutSource, /apiGet<[^>]*>\(\s*['"]\/api\/health\/ping['"]\s*\)/);
+  assert.doesNotMatch(layoutSource, /apiGet<[^>]*>\(\s*['"]\/api\/health['"]\s*\)/);
 });
 
 test("dashboard task review API records approval on task and linked workflow", async () => {

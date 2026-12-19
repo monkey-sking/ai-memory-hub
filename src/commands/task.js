@@ -509,54 +509,56 @@ export function taskArchiveCommand(argv, deps) {
   
   const cutoffTime = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   console.log(`Archiving tasks completed before ${cutoffTime.toISOString()} (older than ${days} days)...`);
-  
-  const tasks = readTasks(config.memoryDir);
-  const tasksToArchive = tasks.filter(task => {
-    if (task.status !== "done") return false;
-    const dateStr = task.completedAt || task.updatedAt || task.createdAt || "";
-    if (!dateStr) return false;
-    const date = new Date(dateStr);
-    return date < cutoffTime;
-  });
-  
-  if (tasksToArchive.length === 0) {
-    console.log("No completed tasks found matching the archiving criteria.");
-    return;
-  }
-  
-  console.log(`Found ${tasksToArchive.length} completed task(s) to archive.`);
-  
-  const archiveIds = new Set(tasksToArchive.map(t => t.id));
-  const eventsFile = getEntityEventsFile(config.memoryDir, getTaskEventStoreDefinition());
-  const archiveEventsFile = path.join(config.memoryDir, "tasks", "events-archive.jsonl");
-  const archiveTasksFile = path.join(config.memoryDir, "tasks", "tasks-archive.jsonl");
-  
-  // Read all events
-  const allEvents = readEvents(eventsFile);
-  const keepEvents = [];
-  const archiveEvents = [];
-  
-  for (const event of allEvents) {
-    if (archiveIds.has(event.entityId)) {
-      archiveEvents.push(event);
-    } else {
-      keepEvents.push(event);
+
+  return deps.withHubLock(config.memoryDir, "task-archive", () => {
+    const tasks = readTasks(config.memoryDir);
+    const tasksToArchive = tasks.filter(task => {
+      if (task.status !== "done") return false;
+      const dateStr = task.completedAt || task.updatedAt || task.createdAt || "";
+      if (!dateStr) return false;
+      const date = new Date(dateStr);
+      return date < cutoffTime;
+    });
+
+    if (tasksToArchive.length === 0) {
+      console.log("No completed tasks found matching the archiving criteria.");
+      return;
     }
-  }
-  
-  console.log(`Moving ${archiveEvents.length} event(s) to archive...`);
-  
-  // Write files
-  ensureDir(path.dirname(archiveEventsFile));
-  fs.appendFileSync(archiveEventsFile, archiveEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
-  fs.appendFileSync(archiveTasksFile, tasksToArchive.map(t => JSON.stringify(t)).join("\n") + "\n", "utf8");
-  writeFileAtomic(eventsFile, keepEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
-  
-  // Re-materialize task projection
-  materializeEntityProjection(config.memoryDir, getTaskEventStoreDefinition());
-  
-  console.log(`Successfully archived ${tasksToArchive.length} task(s).`);
-  console.log(`Active task events left: ${keepEvents.length}.`);
+
+    console.log(`Found ${tasksToArchive.length} completed task(s) to archive.`);
+
+    const archiveIds = new Set(tasksToArchive.map(t => t.id));
+    const eventsFile = getEntityEventsFile(config.memoryDir, getTaskEventStoreDefinition());
+    const archiveEventsFile = path.join(config.memoryDir, "tasks", "events-archive.jsonl");
+    const archiveTasksFile = path.join(config.memoryDir, "tasks", "tasks-archive.jsonl");
+
+    // Read all events
+    const allEvents = readEvents(eventsFile);
+    const keepEvents = [];
+    const archiveEvents = [];
+
+    for (const event of allEvents) {
+      if (archiveIds.has(event.entityId)) {
+        archiveEvents.push(event);
+      } else {
+        keepEvents.push(event);
+      }
+    }
+
+    console.log(`Moving ${archiveEvents.length} event(s) to archive...`);
+
+    // Write files
+    ensureDir(path.dirname(archiveEventsFile));
+    fs.appendFileSync(archiveEventsFile, archiveEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    fs.appendFileSync(archiveTasksFile, tasksToArchive.map(t => JSON.stringify(t)).join("\n") + "\n", "utf8");
+    writeFileAtomic(eventsFile, keepEvents.map(e => JSON.stringify(e)).join("\n") + "\n", "utf8");
+
+    // Re-materialize task projection
+    materializeEntityProjection(config.memoryDir, getTaskEventStoreDefinition());
+
+    console.log(`Successfully archived ${tasksToArchive.length} task(s).`);
+    console.log(`Active task events left: ${keepEvents.length}.`);
+  }, config.sync.lockStaleMs);
 }
 
 

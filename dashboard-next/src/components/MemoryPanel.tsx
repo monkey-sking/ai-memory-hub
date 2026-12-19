@@ -10,7 +10,7 @@ import { RelatedEntities } from './RelatedEntities'
 import { Plus, AlertCircle, Tag, User, RefreshCw } from 'lucide-react'
 import type { AnyRecord } from '@/lib/api'
 import type { AppLanguage } from '@/lib/i18n'
-import { formatDate, formatRelativeTime } from '@/lib/api'
+import { apiPost, formatDate, formatRelativeTime } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { VirtualizedList } from './VirtualizedList'
 import { ListRow, LIST_ROW_HEIGHT } from './ListRow'
@@ -102,12 +102,7 @@ export function MemoryPanel({ memory, copy, onRefresh, hasMore = false, onLoadMo
     setSaving(true)
     setError('')
     try {
-      const response = await fetch('/api/record', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: nextText, kind, source })
-      })
-      if (!response.ok) throw new Error('Failed to save memory')
+      await apiPost('/api/record', { text: nextText, kind, source })
       setText('')
       await onRefresh()
       setRecordOpen(false)
@@ -133,19 +128,14 @@ export function MemoryPanel({ memory, copy, onRefresh, hasMore = false, onLoadMo
     setSaving(true)
     setError('')
     try {
-      const response = await fetch('/api/memory/supersede', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: targetId,
-          text: nextText,
-          kind: textOf(target.kind || metadata.kind, 'note'),
-          project: textOf(target.project || metadata.project),
-          source,
-          supersedes: textOf(metadata.supersedes)
-        })
+      await apiPost('/api/memory/supersede', {
+        id: targetId,
+        text: nextText,
+        kind: textOf(target.kind || metadata.kind, 'note'),
+        project: textOf(target.project || metadata.project),
+        source,
+        supersedes: textOf(metadata.supersedes)
       })
-      if (!response.ok) throw new Error('Failed to supersede memory')
       setSupersedeTarget(null)
       setSupersedeText('')
       await onRefresh()

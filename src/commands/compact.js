@@ -249,7 +249,7 @@ export function compactCommand(argv, deps) {
   const defs = entityDefinitions();
   // `positionalArgs` is accepted but unused today; kept so a stray entity name
   // like `amh compact task` errors loudly rather than being silently ignored.
-  const stray = positionalArgs(argv);
+  const stray = positionalArgs(argv, { booleanFlags: ["--apply", "--auto", "--no-archive", "--no-backup"] });
   if (stray.length > 0) {
     throw new Error(`Unexpected argument "${stray[0]}". Use --entity ${Object.keys(defs).join("|")}|all.`);
   }

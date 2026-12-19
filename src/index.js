@@ -7,7 +7,6 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { spawnSync, execSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import nunjucks from "nunjucks";
 import { createSearchDb, rebuildIndex } from "./fts5-search.js";
 import { createDashboardActionsApi } from "./dashboard/actions.js";
 import { createDashboardBackupsApi } from "./dashboard/backups.js";
@@ -693,7 +692,7 @@ function detectCommand() {
 function capabilitiesCommand(argv) {
   const config = loadConfig();
   ensureHub(config.memoryDir);
-  const tool = getOption(argv, "--tool") || getOption(argv, "--to") || positionalArgs(argv)[0] || "";
+  const tool = getOption(argv, "--tool") || getOption(argv, "--to") || positionalArgs(argv, { booleanFlags: ["--refresh"] })[0] || "";
   const registry = dashboardTools.buildCapabilityRegistry(config.memoryDir, {
     refresh: hasFlag(argv, "--refresh")
   });

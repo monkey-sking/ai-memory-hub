@@ -9,7 +9,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+
+let DatabaseSync = null;
+try {
+  const mod = await import("node:sqlite");
+  DatabaseSync = mod.DatabaseSync;
+} catch {
+  DatabaseSync = null;
+}
 
 const INDEX_DB_NAME = "search-index.db";
 const SEARCH_SOURCE_FILES = [
@@ -63,6 +70,9 @@ export function tokenizeChinese(text) {
  * Open or create the FTS5 search index database.
  */
 export function createSearchDb(memoryDir) {
+  if (!DatabaseSync) {
+    throw new Error("node:sqlite is not available in this Node.js runtime.");
+  }
   const dbPath = path.join(memoryDir, INDEX_DB_NAME);
   const isNew = !fs.existsSync(dbPath);
   const db = new DatabaseSync(dbPath);

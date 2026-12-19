@@ -38,6 +38,34 @@ test("positionalArgs skips --key value pairs", () => {
   assert.deepStrictEqual(positionalArgs(["a", "--limit", "20", "b"]), ["a", "b"]);
 });
 
+test("positionalArgs preserves tokens after booleanFlags (array and Set)", () => {
+  assert.deepStrictEqual(
+    positionalArgs(["--fleeting", "my note"], { booleanFlags: ["--fleeting"] }),
+    ["my note"]
+  );
+  assert.deepStrictEqual(
+    positionalArgs(["--json", "--legacy", "search query", "--limit", "5"], {
+      booleanFlags: new Set(["--json", "--legacy"]),
+    }),
+    ["search query"]
+  );
+});
+
+test("positionalArgs handles --flag=value and stops option parsing after --", () => {
+  assert.deepStrictEqual(
+    positionalArgs(["--project=demo", "--fleeting", "my note"], { booleanFlags: ["--fleeting"] }),
+    ["my note"]
+  );
+  assert.deepStrictEqual(
+    positionalArgs(["--project", "demo", "--", "--literal", "tail"]),
+    ["--literal", "tail"]
+  );
+  assert.deepStrictEqual(
+    positionalArgs(["--project", "--json", "query"], { booleanFlags: ["--json"] }),
+    ["query"]
+  );
+});
+
 test("parsePositiveIntegerOption", () => {
   assert.strictEqual(parsePositiveIntegerOption("5", "--n"), 5);
   assert.strictEqual(parsePositiveIntegerOption("", "--n", { allowEmpty: true, defaultValue: 3 }), 3);

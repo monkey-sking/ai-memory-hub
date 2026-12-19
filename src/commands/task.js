@@ -84,7 +84,7 @@ export function taskSpecValidateCommand(argv, deps) {
 
 
 export function taskSpecRunCommand(argv, deps) {
-  const taskId = getOption(argv, "--id") || positionalArgs(argv)[0] || "";
+  const taskId = getOption(argv, "--id") || positionalArgs(argv, { booleanFlags: ["--no-verify", "--allow-outside-cwd"] })[0] || "";
   if (!taskId) {
     throw new Error("Usage: ai-memory-hub task-spec run <task-id> [--file <path>] [--root <path>] [--no-verify] [--allow-outside-cwd]");
   }
@@ -326,7 +326,7 @@ export function taskNoteCommand(argv, deps) {
 
 
 export function taskDoneCommand(argv, deps) {
-  const id = getOption(argv, "--id") || positionalArgs(argv)[0] || "";
+  const id = getOption(argv, "--id") || positionalArgs(argv, { booleanFlags: ["--force"] })[0] || "";
   const by = getOption(argv, "--by") || getOption(argv, "--from") || "manual";
   const force = hasFlag(argv, "--force");
   if (!id) {
@@ -376,7 +376,7 @@ export function taskDoneCommand(argv, deps) {
 
 
 export function taskPurgeCommand(argv, deps) {
-  const id = getOption(argv, "--id") || positionalArgs(argv)[0] || "";
+  const id = getOption(argv, "--id") || positionalArgs(argv, { booleanFlags: ["--force"] })[0] || "";
   const confirmTitle = getOption(argv, "--confirm") || "";
   const force = hasFlag(argv, "--force");
 
@@ -411,7 +411,8 @@ export function taskPurgeCommand(argv, deps) {
         taskTitle: task.title,
         hint: `Run: ai-memory-hub task purge --id ${id} --confirm "${task.title}"`
       }, null, 2));
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
 
     const definition = getTaskEventStoreDefinition();
@@ -691,7 +692,7 @@ export function taskBudgetCommand(argv, deps) {
     maxMinutes: 30,
     maxTokens: 100000
   };
-  const id = getOption(argv, "--id") || positionalArgs(argv)[0] || "";
+  const id = getOption(argv, "--id") || positionalArgs(argv, { booleanFlags: ["--check"] })[0] || "";
   const by = getOption(argv, "--by") || getOption(argv, "--from") || "manual";
   const checkOnly = hasFlag(argv, "--check");
   if (!id) {

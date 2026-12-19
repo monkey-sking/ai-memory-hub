@@ -223,6 +223,7 @@ export function dispatchProgressCommand(argv, deps) {
         query: { threadKey, thread, refId, project, tool },
         message: "No relay status entry matched. Progress can only be attached to an existing dispatch thread."
       }, null, 2));
+      process.exitCode = 1;
       return;
     }
 

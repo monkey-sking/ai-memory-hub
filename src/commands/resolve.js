@@ -4,7 +4,7 @@ import { getOption, hasFlag, parsePositiveIntegerOption, positionalArgs } from "
 // module never imports src/index.js (keeps the dependency graph acyclic).
 
 export function resolveCommand(argv, deps) {
-  const query = positionalArgs(argv).join(" ").trim();
+  const query = positionalArgs(argv, { booleanFlags: ["--plain"] }).join(" ").trim();
   if (!query) {
     throw new Error("Usage: ai-memory-hub resolve <name|@include|path> [--from <instruction-file>] [--limit N] [--plain]");
   }

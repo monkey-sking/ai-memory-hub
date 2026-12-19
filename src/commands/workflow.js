@@ -48,7 +48,7 @@ export function workflowCommand(argv, deps) {
 
 
 export function workflowCreateCommand(argv, deps) {
-  const title = positionalArgs(argv).join(" ").trim();
+  const title = positionalArgs(argv, { booleanFlags: ["--spawn-tasks", "--notify"] }).join(" ").trim();
   if (!title) {
     throw new Error("Usage: ai-memory-hub workflow create <title> [--from codex] [--project name] [--planner codex] [--executor claude] [--reviewer qclaw]");
   }
@@ -106,8 +106,9 @@ export function workflowListCommand(argv, deps) {
 
 
 export function workflowStatusCommand(argv, deps) {
-  const id = getOption(argv, "--id") || positionalArgs(argv)[0] || "";
-  const status = getOption(argv, "--status") || positionalArgs(argv)[1] || "";
+  const positional = positionalArgs(argv, { booleanFlags: ["--auto"] });
+  const id = getOption(argv, "--id") || positional[0] || "";
+  const status = getOption(argv, "--status") || positional[1] || "";
   const by = getOption(argv, "--by") || getOption(argv, "--from") || "manual";
   const auto = hasFlag(argv, "--auto");
 

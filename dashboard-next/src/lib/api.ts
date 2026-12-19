@@ -1,7 +1,19 @@
 export type AnyRecord = Record<string, unknown>
 
+export function getSessionToken(): string {
+  if (typeof document === 'undefined') return ''
+  return document.querySelector('meta[name="amh-session-token"]')?.getAttribute('content')?.trim() || ''
+}
+
+export function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = getSessionToken()
+  return token ? { ...extra, 'X-AMH-Token': token } : { ...extra }
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(path)
+  const response = await fetch(path, {
+    headers: getAuthHeaders()
+  })
   if (!response.ok) {
     throw new Error(`${response.status} ${response.statusText}`)
   }
@@ -11,7 +23,7 @@ export async function apiGet<T>(path: string): Promise<T> {
 export async function apiRequest<T>(path: string, method: string, body?: AnyRecord): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     ...(body ? { body: JSON.stringify(body) } : {})
   })
   if (!response.ok) {

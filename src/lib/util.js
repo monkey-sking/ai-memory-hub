@@ -151,11 +151,26 @@ export function getContentType(file) {
 
 export function readRequestJson(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
+    const method = String(req?.method || "POST").trim().toUpperCase();
+    if (method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE") {
+      const rawContentType = req?.headers?.["content-type"];
+      const mediaType = typeof rawContentType === "string"
+        ? rawContentType.split(";", 1)[0].trim().toLowerCase()
+        : "";
+      if (mediaType !== "application/json") {
+        const error = new Error("Unsupported Media Type: Content-Type must be application/json");
+        error.statusCode = 415;
+        reject(error);
+        return;
+      }
+    }
     let data = "";
     req.on("data", (chunk) => {
       data += chunk;
       if (data.length > maxBytes) {
-        reject(new Error("request body too large"));
+        const error = new Error("request body too large");
+        error.statusCode = 413;
+        reject(error);
         req.destroy();
       }
     });
@@ -167,7 +182,9 @@ export function readRequestJson(req, maxBytes = 1024 * 1024) {
       try {
         resolve(JSON.parse(data));
       } catch {
-        reject(new Error("invalid JSON body"));
+        const error = new Error("invalid JSON body");
+        error.statusCode = 400;
+        reject(error);
       }
     });
     req.on("error", reject);

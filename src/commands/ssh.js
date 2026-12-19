@@ -10,7 +10,7 @@ export function sshCommand(argv, deps) {
   const host = getOption(argv.slice(1), "--host") || "";
   const user = getOption(argv.slice(1), "--user") || "";
   const worktree = getOption(argv.slice(1), "--worktree") || "";
-  const command = getOption(argv.slice(1), "--command") || positionalArgs(argv.slice(1)).join(" ");
+  const command = getOption(argv.slice(1), "--command") || positionalArgs(argv.slice(1), { booleanFlags: ["--approved"] }).join(" ");
   if (!host || !user || !worktree || !command) throw new Error("Usage: ai-memory-hub ssh plan --host <host> --user <user> --worktree <path> --command <command> [--approved] [--policy ask|allow]");
   console.log(JSON.stringify(buildSshPlan({ host, user, worktree, command, approved: hasFlag(argv, "--approved"), policy: getOption(argv, "--policy") || "ask" }), null, 2));
 }

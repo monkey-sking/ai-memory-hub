@@ -400,7 +400,7 @@ function runRunnerProbe(tool, runner, args = [], input = "", timeoutMs = 5000) {
 }
 
 export function recordCommand(argv) {
-  const text = positionalArgs(argv).join(" ").trim();
+  const text = positionalArgs(argv, { booleanFlags: ["--fleeting", "--staging"] }).join(" ").trim();
   if (!text) {
     throw new Error("Usage: ai-memory-hub record <text> [--source tool] [--kind preference] [--project name] [--skills id1,id2] [--task task-id] [--workflow workflow-id] [--tags a,b] [--ttl days] [--priority high|normal|low] [--fleeting]");
   }

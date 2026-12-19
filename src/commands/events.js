@@ -20,7 +20,7 @@ export function eventsCommand(argv, deps) {
   const asJson = hasFlag(argv, "--json");
 
   if (action === "search") {
-    const query = positionalArgs(argv.slice(1)).join(" ").trim();
+    const query = positionalArgs(argv.slice(1), { booleanFlags: ["--json"] }).join(" ").trim();
     const limit = Number(getOption(argv, "--limit") || 20);
     if (!query) throw new Error("Usage: ai-memory-hub events search <query> [--limit 20]");
     const hits = memoryStore.searchMemoryEvents(dir, query, { limit });

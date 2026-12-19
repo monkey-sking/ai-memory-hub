@@ -109,12 +109,24 @@ export function parsePositiveIntegerOption(rawValue, name, { allowEmpty = false,
   return value;
 }
 
-export function positionalArgs(argv) {
+export function positionalArgs(argv, options = {}) {
+  const rawFlags = options?.booleanFlags;
+  const booleanFlags = rawFlags instanceof Set ? rawFlags : new Set(rawFlags || []);
   const positional = [];
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
+    if (arg === "--") {
+      positional.push(...argv.slice(index + 1));
+      break;
+    }
     if (arg.startsWith("--")) {
-      index++;
+      if (arg.includes("=") || booleanFlags.has(arg)) {
+        continue;
+      }
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        index++;
+      }
       continue;
     }
     positional.push(arg);

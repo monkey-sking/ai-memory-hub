@@ -42,7 +42,9 @@ export function searchCommand(argv, deps) {
     return searchStatusCommand(argv.slice(1), deps);
   }
 
-  const query = positionalArgs(argv).join(" ").trim();
+  const query = positionalArgs(argv, {
+    booleanFlags: ["--legacy", "--no-track", "--no-access-track", "--json", "--include-fleeting"]
+  }).join(" ").trim();
   const config = deps.loadConfig();
   deps.ensureHub(config.memoryDir);
   const limit = Number(getOption(argv, "--limit") || 10);

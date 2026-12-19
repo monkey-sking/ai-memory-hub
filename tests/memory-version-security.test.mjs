@@ -43,11 +43,13 @@ function makeDeps(memDir) {
 function captureLog(fn) {
   const lines = [];
   const orig = console.log;
+  const origExitCode = process.exitCode;
   console.log = (...args) => lines.push(args.join(" "));
   try {
     fn();
   } finally {
     console.log = orig;
+    process.exitCode = origExitCode;
   }
   return lines.join("\n");
 }

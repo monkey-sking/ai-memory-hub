@@ -52,6 +52,7 @@ export function memoryVersionStatusCommand(argv, deps) {
     console.log(JSON.stringify({ gitRepo: true, head, hasChanges: status.length > 0, changedFiles: status.split("\n").filter(Boolean).length }));
   } catch (e) {
     console.log(JSON.stringify({ gitRepo: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -68,6 +69,7 @@ export function memoryVersionCommitCommand(argv, deps) {
     console.log(JSON.stringify({ ok: true, commit: head, message }));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -90,6 +92,7 @@ export function memoryVersionRollbackCommand(argv, deps) {
     console.log(JSON.stringify({ ok: true, rolledBackTo: target, message: "Memory rolled back. Stashed changes can be recovered." }));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, error: e.message }));
+    process.exitCode = 1;
   }
 }
 
@@ -110,6 +113,7 @@ export function memoryVersionLogCommand(argv, deps) {
     console.log(JSON.stringify(lines, null, 2));
   } catch (e) {
     console.log(JSON.stringify({ error: e.message }));
+    process.exitCode = 1;
   }
 }
 

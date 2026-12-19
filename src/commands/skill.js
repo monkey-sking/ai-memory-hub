@@ -99,27 +99,31 @@ export async function skillCommand(argv, deps) {
     console.log(JSON.stringify(await scanSkillRoots(roots), null, 2)); return;
   }
   if (action === "import" || action === "install") {
-    const source = getOption(argv.slice(1), "--path") || argv[1] || "";
+    const args = argv.slice(1);
+    const source = getRawOption(args, "--path") || getRawOption(args, "--source") || (args[0] && !isKnownSkillInstallFlag(args[0]) ? args[0] : "");
     if (!source) throw new Error("Usage: ai-memory-hub skill import|install --path <skill-directory> [--version <version>] [--project <path>]");
-    const imported = await withPreparedSkillSource(config.memoryDir, source, { ref: getOption(argv.slice(1), "--ref") }, (prepared) => importSharedSkill(config.memoryDir, prepared.path, { id: getOption(argv.slice(1), "--id"), version: getOption(argv.slice(1), "--version") || "1.0.0", source: prepared.source }));
-    const project = getOption(argv.slice(1), "--project");
+    const ref = getRawOption(args, "--ref");
+    const imported = await withPreparedSkillSource(config.memoryDir, source, { ref }, (prepared) => importSharedSkill(config.memoryDir, prepared.path, { id: getOption(args, "--id"), version: getOption(args, "--version") || "1.0.0", source: prepared.source }));
+    const project = getOption(args, "--project");
     let synced = [];
     let manifest = null;
     if (project) {
       const resolved = resolveProjectArg(config.memoryDir, project);
-      manifest = await setProjectSkill(resolved.root, imported.id, getOption(argv.slice(1), "--version") || imported.version, resolved.projectId);
-      synced = await syncProjectSkillTargets(resolved.root, manifest, await listSharedSkillPackages(config.memoryDir), projectionTargets(argv.slice(1), manifest));
+      manifest = await setProjectSkill(resolved.root, imported.id, getOption(args, "--version") || imported.version, resolved.projectId);
+      synced = await syncProjectSkillTargets(resolved.root, manifest, await listSharedSkillPackages(config.memoryDir), projectionTargets(args, manifest));
     }
     console.log(JSON.stringify({ imported, project: project || "", manifest, synced }, null, 2)); return;
   }
   if (action === "update") {
-    const source = getOption(argv.slice(1), "--path");
+    const args = argv.slice(1);
+    const source = getRawOption(args, "--path") || getRawOption(args, "--source");
     if (!source) throw new Error("Usage: ai-memory-hub skill update --path <skill-directory> --version <version> [--project <path>]");
-    const imported = await withPreparedSkillSource(config.memoryDir, source, { ref: getOption(argv.slice(1), "--ref") }, (prepared) => importSharedSkill(config.memoryDir, prepared.path, { id: getOption(argv.slice(1), "--id"), version: getOption(argv.slice(1), "--version"), source: prepared.source }));
-    const project = getOption(argv.slice(1), "--project");
+    const ref = getRawOption(args, "--ref");
+    const imported = await withPreparedSkillSource(config.memoryDir, source, { ref }, (prepared) => importSharedSkill(config.memoryDir, prepared.path, { id: getOption(args, "--id"), version: getOption(args, "--version"), source: prepared.source }));
+    const project = getOption(args, "--project");
     const resolved = project ? resolveProjectArg(config.memoryDir, project) : null;
     const manifest = resolved ? await setProjectSkill(resolved.root, imported.id, imported.version, resolved.projectId) : null;
-    const synced = resolved ? await syncProjectSkillTargets(resolved.root, manifest, await listSharedSkillPackages(config.memoryDir), projectionTargets(argv.slice(1), manifest)) : [];
+    const synced = resolved ? await syncProjectSkillTargets(resolved.root, manifest, await listSharedSkillPackages(config.memoryDir), projectionTargets(args, manifest)) : [];
     console.log(JSON.stringify({ imported, manifest, synced }, null, 2)); return;
   }
   if (action === "rollback") {
@@ -299,6 +303,34 @@ async function skillGroupCommand(argv, memoryDir) {
 
 function parseListOption(value) {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+const KNOWN_SKILL_INSTALL_FLAGS = new Set([
+  "--path",
+  "--source",
+  "--ref",
+  "--id",
+  "--version",
+  "--project",
+  "--tool",
+  "--app",
+  "--all"
+]);
+
+function isKnownSkillInstallFlag(token) {
+  return KNOWN_SKILL_INSTALL_FLAGS.has(token);
+}
+
+function getRawOption(argv, name) {
+  const index = argv.indexOf(name);
+  if (index === -1) {
+    return "";
+  }
+  const value = argv[index + 1];
+  if (value === undefined) {
+    return "";
+  }
+  return isKnownSkillInstallFlag(value) ? "" : value;
 }
 
 function skillUsageCommand(argv, memoryDir) {

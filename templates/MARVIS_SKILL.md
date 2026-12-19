@@ -69,10 +69,10 @@ ai-memory-hub task done --id <task-id> --by marvis
 
 ## Writing durable memory
 
-When you learn a durable preference, project fact, or workflow rule:
+Follow the `Shared Skill Layer` above to record durable preferences, project facts, or workflow rules via the CLI:
 
 ```bash
-echo '{"source":"marvis","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}' >> "{{MEMORY_DIR}}/inbox/events.jsonl"
+ai-memory-hub record "short durable memory" --source marvis --kind preference|project|workflow|correction
 ai-memory-hub sync
 ```
 

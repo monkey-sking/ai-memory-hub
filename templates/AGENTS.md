@@ -35,17 +35,7 @@
 
 ## Shared AI Memory
 
-Read the shared memory snapshot at `{{MEMORY_DIR}}/MEMORY.md` when available.
-
-For durable memories, append JSONL events to `{{MEMORY_DIR}}/inbox/events.jsonl` using this exact shape:
-
-```json
-{"source":"{{TOOL}}","text":"short durable memory","metadata":{"kind":"preference|project|workflow|correction"}}
-```
-
-Do not edit `{{MEMORY_DIR}}/memories/ledger.jsonl` or `{{MEMORY_DIR}}/MEMORY.md` directly.
-
-After appending a durable memory event, run `ai-memory-hub sync` when command execution is available. If not, the local watcher will index it later. Do not save secrets or transient details.
+Follow the `Shared Skill Layer` above for session startup (`BOOTSTRAP.md` / `ai-memory-hub search`) and durable memory writes (`ai-memory-hub record` + `ai-memory-hub sync`). Do not save secrets or transient details.
 
 ## Lark / Feishu CLI Notes
 

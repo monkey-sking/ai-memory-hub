@@ -195,7 +195,7 @@ Lifecycle edits use append-only memory operations instead of editing
 `memories/ledger.jsonl` directly.
 
 ```bash
-ai-memory-hub memory op create --action annotate --record <id> --reason manual-review --patch @patch.json --by codex
+ai-memory-hub memory op create --action annotate --record <id> --reason manual-review --by codex
 ai-memory-hub memory op list --record <id>
 ai-memory-hub memory op apply --dry-run
 ```
@@ -246,20 +246,13 @@ ai-memory-hub radio send "Working on feature X" --from claude --to all --type st
 List recent radio messages.
 
 ```bash
-ai-memory-hub radio list [--limit <n>] [--project <name>]
+ai-memory-hub radio list [--limit <n>] [--consumer <name>] [--ack]
 ```
 
 **Options:**
 - `--limit <n>` - Number of messages to show (default: 20)
-- `--project <name>` - Filter by project
-
-### `radio mark-delivered`
-
-Mark a message as delivered.
-
-```bash
-ai-memory-hub radio mark-delivered --id <message-id>
-```
+- `--consumer <name>` - Return only unread messages for this consumer
+- `--ack` - Advance the consumer cursor after reading (requires `--consumer`)
 
 ---
 
@@ -604,22 +597,26 @@ ai-memory-hub session update --id <session-id> --context <text>
 
 ## RPC Communication
 
-### `rpc send`
+### `rpc call`
 
-Send an RPC request.
+Send an RPC request and wait for a response.
 
 ```bash
-ai-memory-hub rpc send --to <tool> --method <name> --params <json>
+ai-memory-hub rpc call --to <tool> --method <name> [--params <json>] [--timeout <ms>] [--from <tool>]
 ```
 
 **Required:**
 - `--to <tool>` - Target tool
 - `--method <name>` - Method name
-- `--params <json>` - JSON parameters
+
+**Optional:**
+- `--params <json>` - JSON parameters (default: `{}`)
+- `--timeout <ms>` - Wait timeout in milliseconds (default: 30000)
+- `--from <tool>` - Caller tool name
 
 **Example:**
 ```bash
-ai-memory-hub rpc send \
+ai-memory-hub rpc call \
   --to codex \
   --method "analyzeCode" \
   --params '{"file":"src/app.js","checks":["security","performance"]}'
@@ -638,7 +635,7 @@ ai-memory-hub rpc pending --to <tool>
 Respond to an RPC request.
 
 ```bash
-ai-memory-hub rpc respond --id <request-id> --result <json>
+ai-memory-hub rpc respond --id <request-id> [--data <json>] [--error <message>]
 ```
 
 ---
@@ -1171,7 +1168,7 @@ ai-memory-hub recipe show <recipe-name>
 
 **Example:**
 ```bash
-ai-memory-hub recipe show implement-and-review
+ai-memory-hub recipe show fullstack-feature
 ```
 
 ### `recipe validate`
@@ -1216,7 +1213,7 @@ recipe gates without parsing natural-language task text.
 **Example:**
 ```bash
 ai-memory-hub recipe create \
-  --recipe implement-and-review \
+  --recipe fullstack-feature \
   --tools planner:claude,executor:codex,reviewer:gemini \
   --project web-app \
   --var feature="user-dashboard" \
@@ -1499,7 +1496,7 @@ ai-memory-hub task done --id <id> --by claude
 ```bash
 # 1. Create workflow with recipe
 ai-memory-hub recipe create \
-  --recipe implement-and-review \
+  --recipe fullstack-feature \
   --tools planner:claude,executor:codex,reviewer:gemini \
   --project my-app
 

@@ -156,18 +156,28 @@ test("HTTP dashboard fleeting endpoints stage, list, promote, and discard memori
       stdio: ["ignore", "pipe", "pipe"]
     });
     const base = `http://127.0.0.1:${port}`;
+    let token = "";
     for (let i = 0; i < 40; i++) {
       try {
-        const r = await fetch(`${base}/api/memory/fleeting`);
-        if (r.ok) break;
+        const r = await fetch(`${base}/`);
+        if (r.ok) {
+          const html = await r.text();
+          const match = html.match(/<meta\s+name="amh-session-token"\s+content="([^"]+)"\s*\/?>/i);
+          if (match) {
+            token = match[1];
+            break;
+          }
+        }
       } catch {}
       await new Promise((r) => setTimeout(r, 100));
     }
+    assert.ok(token, "expected dashboard session token in HTML");
+    const apiHeaders = { "X-AMH-Token": token };
 
     // 1. Stage via POST /api/record with fleeting=true
     const recRes = await fetch(`${base}/api/record`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...apiHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ text: "HTTP fleeting thought kappa-99", source: "organon", kind: "note", fleeting: true })
     });
     const recJson = await recRes.json();
@@ -176,22 +186,22 @@ test("HTTP dashboard fleeting endpoints stage, list, promote, and discard memori
     assert.equal(recJson.fleeting, true);
 
     // 2. List via GET /api/memory/fleeting
-    const listRes = await fetch(`${base}/api/memory/fleeting`);
+    const listRes = await fetch(`${base}/api/memory/fleeting`, { headers: apiHeaders });
     const listJson = await listRes.json();
     assert.equal(listJson.ok, true);
     assert.equal(listJson.items.length, 1);
     const flId = listJson.items[0].id;
 
     // 3. Formal /api/fts?type=memory MUST NOT include fleeting; /api/fts?type=fleeting MUST include it
-    const formalFts = await (await fetch(`${base}/api/fts?q=kappa-99&type=memory`)).json();
+    const formalFts = await (await fetch(`${base}/api/fts?q=kappa-99&type=memory`, { headers: apiHeaders })).json();
     assert.equal(formalFts.results.length, 0);
-    const flFts = await (await fetch(`${base}/api/fts?q=kappa-99&type=fleeting`)).json();
+    const flFts = await (await fetch(`${base}/api/fts?q=kappa-99&type=fleeting`, { headers: apiHeaders })).json();
     assert.equal(flFts.results.length, 1);
 
     // 4. Promote via POST /api/memory/fleeting/promote
     const promRes = await fetch(`${base}/api/memory/fleeting/promote`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...apiHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ id: flId, kind: "decision", reason: "approved in review" })
     });
     const promJson = await promRes.json();
@@ -200,9 +210,9 @@ test("HTTP dashboard fleeting endpoints stage, list, promote, and discard memori
     assert.equal(promJson.state, "active");
 
     // Now formal /api/fts?type=memory finds it and fleeting list is empty
-    const listAfter = await (await fetch(`${base}/api/memory/fleeting`)).json();
+    const listAfter = await (await fetch(`${base}/api/memory/fleeting`, { headers: apiHeaders })).json();
     assert.equal(listAfter.items.length, 0);
-    const formalAfter = await (await fetch(`${base}/api/fts?q=kappa-99&type=memory`)).json();
+    const formalAfter = await (await fetch(`${base}/api/fts?q=kappa-99&type=memory`, { headers: apiHeaders })).json();
     assert.equal(formalAfter.results.length, 1);
     assert.equal(formalAfter.results[0].kind, "decision");
   } finally {

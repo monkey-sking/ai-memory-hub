@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  extractWebSocketToken,
+  isAllowedHost,
+  isAllowedOrigin,
+  isCrossSiteFetch,
+  isValidSessionToken
+} from "../lib/dashboard-security.js";
 
 export function createDashboardRealtimeApi({
   dashboardBackups,
@@ -51,7 +58,8 @@ export function createDashboardRealtimeApi({
       agentSessions: { agentSessions: (agentSessions.agentSessions || []).slice(0, 12) }
     };
   }
-  function createDashboardRealtime(memoryDir) {
+  function createDashboardRealtime(memoryDir, options = {}) {
+    const sessionToken = typeof options.sessionToken === "string" ? options.sessionToken : "";
     const clients = new Set();
     let sequence = 0;
     const heartbeat = setInterval(() => {
@@ -61,42 +69,72 @@ export function createDashboardRealtimeApi({
     }, 30000);
     heartbeat.unref?.();
 
+    function rejectUpgrade(socket, statusLine) {
+      socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+    }
+
     function handleUpgrade(req, socket, host, port) {
       let url;
       try {
         const hostPort = `${host}:${port}`;
         url = new URL(req.url || "/", `${"http:"}//${hostPort}`);
       } catch {
-        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "400 Bad Request");
         return;
       }
 
       if (url.pathname !== "/ws") {
-        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "404 Not Found");
         return;
       }
 
-      const key = req.headers["sec-websocket-key"];
-      const upgrade = String(req.headers.upgrade || "").toLowerCase();
+      if (!isAllowedHost(req.headers?.host, host, port)) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      if (req.headers?.origin !== undefined && !isAllowedOrigin(req.headers.origin, host, port)) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      if (isCrossSiteFetch(req.headers?.["sec-fetch-site"])) {
+        rejectUpgrade(socket, "403 Forbidden");
+        return;
+      }
+
+      let matchedProtocol = "";
+      if (sessionToken) {
+        const extracted = extractWebSocketToken(req, url);
+        if (!isValidSessionToken(extracted.token, sessionToken)) {
+          rejectUpgrade(socket, "401 Unauthorized");
+          return;
+        }
+        matchedProtocol = extracted.matchedProtocol;
+      }
+
+      const key = req.headers?.["sec-websocket-key"];
+      const upgrade = String(req.headers?.upgrade || "").toLowerCase();
       if (upgrade !== "websocket" || !key || Array.isArray(key)) {
-        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
-        socket.destroy();
+        rejectUpgrade(socket, "400 Bad Request");
         return;
       }
 
       const accept = crypto.createHash("sha1")
         .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
         .digest("base64");
-      socket.write([
+      const responseHeaders = [
         "HTTP/1.1 101 Switching Protocols",
         "Upgrade: websocket",
         "Connection: Upgrade",
-        `Sec-WebSocket-Accept: ${accept}`,
-        "",
-        ""
-      ].join("\r\n"));
+        `Sec-WebSocket-Accept: ${accept}`
+      ];
+      if (matchedProtocol) {
+        responseHeaders.push(`Sec-WebSocket-Protocol: ${matchedProtocol}`);
+      }
+      responseHeaders.push("", "");
+      socket.write(responseHeaders.join("\r\n"));
 
       const client = { socket };
       clients.add(client);

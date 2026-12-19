@@ -318,7 +318,7 @@ export async function invokeRunnerCommandAsync(runner, args = [], input = "", ti
         }
         const timer = setTimeout(() => {
           try { child.kill("SIGKILL"); } catch {}
-          resolve({ status: null, signal: "SIGKILL", stdout, stderr, error: { message: `Runner exceeded ${timeoutMs}ms timeout` } });
+          resolve({ status: null, signal: "SIGKILL", stdout, stderr, error: { code: "ETIMEDOUT", message: `Runner exceeded ${timeoutMs}ms timeout` } });
         }, timeoutMs);
         child.on("error", (err) => {
           clearTimeout(timer);

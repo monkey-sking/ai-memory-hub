@@ -373,7 +373,7 @@ export default function Layout() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Topbar: menu(mobile) · breadcrumb · global search(⌘K) · mobile search · health · language · density · theme · slot */}
-          <header className="sticky top-0 z-30 flex h-[var(--bar-h)] shrink-0 items-center gap-3 border-b border-line bg-canvas px-3 lg:px-4">
+          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2 md:h-[var(--bar-h)] md:gap-3 md:px-3 lg:px-4">
             <button
               type="button"
               className="hub-icon-btn grid md:hidden"
@@ -401,7 +401,7 @@ export default function Layout() {
               <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-xs border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-4">⌘K</kbd>
             </button>
 
-            <div className="ml-auto flex shrink-0 items-center gap-2 lg:gap-3">
+            <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-3">
               <button
                 type="button"
                 className="hub-icon-btn grid md:hidden"
@@ -412,7 +412,7 @@ export default function Layout() {
                 <Search className="size-4" aria-hidden="true" />
               </button>
 
-              <div className="flex items-center gap-2" title={`${text.health}${text.healthSep}${healthLabel}`}>
+              <div className="mr-1 flex items-center gap-2 md:mr-0" title={`${text.health}${text.healthSep}${healthLabel}`}>
                 <span className="relative flex size-2">
                   <span
                     className="absolute inline-flex h-full w-full rounded-full opacity-60 motion-safe:animate-ping"

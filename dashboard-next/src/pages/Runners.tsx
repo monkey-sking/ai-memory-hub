@@ -10,9 +10,9 @@ import type { BadgeVariant } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { EmptyState, ErrorState, FilterBar, LoadingState } from '@/components/shell'
+import { EmptyState, ErrorState, FilterBar, LoadingState, PageShell } from '@/components/shell'
 import type { FilterOption } from '@/components/shell'
-import { AlertBanner, Card, MetricCard, MetricGrid, PageHead, ToolCard } from '@/components/ds'
+import { AlertBanner, Card, MetricCard, MetricGrid, ToolCard } from '@/components/ds'
 import type { Tone } from '@/components/ds'
 
 /**
@@ -296,20 +296,20 @@ export default function Runners() {
       : null
 
   return (
-    <>
-      <PageHead
-        title={t('调度器', 'Runners')}
-        subtitle={t(
-          'AMH 执行适配器（调度通道）的配置与状态：GitHub 集成、SSH 远程与通知队列。',
-          'Configuration and status of AMH execution adapters (dispatch channels): GitHub integration, SSH remote, and notification queue.'
-        )}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={t('调度器', 'Runners')}
+      description={t(
+        'AMH 执行适配器（调度通道）的配置与状态：GitHub 集成、SSH 远程与通知队列。',
+        'Configuration and status of AMH execution adapters (dispatch channels): GitHub integration, SSH remote, and notification queue.'
+      )}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+          <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {error && views.length === 0 ? (
         <ErrorState
@@ -489,6 +489,6 @@ export default function Runners() {
           ) : null}
         </>
       )}
-    </>
+    </PageShell>
   )
 }

@@ -6,9 +6,9 @@ import type { AppLanguage, AppOutletContext } from '../lib/i18n'
 import { cn } from '@/lib/utils'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
-import { EmptyState, ErrorState, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, LoadingState, PageShell } from '../components/shell'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Card, PageHead } from '@/components/ds'
+import { Card } from '@/components/ds'
 
 /**
  * 后台任务 / 进度中心（feature ①）。
@@ -161,17 +161,17 @@ export default function TasksCenter() {
   }).length
 
   return (
-    <>
-      <PageHead
-        title={TITLES[language]}
-        subtitle={SUBTITLES[language]}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {language === 'zh' ? '刷新' : 'Refresh'}
-          </Button>
-        }
-      />
+    <PageShell
+      title={TITLES[language]}
+      description={SUBTITLES[language]}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {language === 'zh' ? '刷新' : 'Refresh'}
+        </Button>
+      }
+    >
 
       {error ? (
         <ErrorState
@@ -308,6 +308,6 @@ export default function TasksCenter() {
           </Card>
         </>
       )}
-    </>
+    </PageShell>
   )
 }

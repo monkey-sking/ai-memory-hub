@@ -14,6 +14,7 @@ import {
   ErrorState,
   FilterBar,
   LoadingState,
+  PageShell,
   Sheet,
   SheetBody,
   SheetContent,
@@ -28,8 +29,7 @@ import {
   Card,
   ChartRow,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 
 type MemoryRecord = AnyRecord
@@ -331,17 +331,17 @@ export default function Memory() {
   ]
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language]['memory']}
-        subtitle={dashboardSubtitles[language]['memory']}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language]['memory']}
+      description={dashboardSubtitles[language]['memory']}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+          <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {alert ? (
         <AlertBanner tone={alert.tone} title={alert.title} description={alert.description} />
@@ -395,7 +395,7 @@ export default function Memory() {
           title={t('命名空间', 'Namespaces')}
           count={namespaceOptions.length}
           flushBody
-          className="lg:max-h-[640px]"
+          className="min-w-0 lg:max-h-[640px]"
           bodyClassName="overflow-y-auto"
         >
           <div className="flex flex-col py-1">
@@ -429,12 +429,14 @@ export default function Memory() {
           </div>
         </Card>
 
-        {/* High-density record table. */}
+        {/* High-density record table on md+, stacked tappable record cards on mobile. */}
         <Card
           title={copy.memoryRecords}
           count={filtered.length}
           flushBody
-          toolbar={
+          className="min-w-0 overflow-hidden"
+        >
+          <div className="border-b border-line px-[var(--card-pad)] py-3">
             <FilterBar
               search={{
                 id: 'memory-search',
@@ -446,9 +448,9 @@ export default function Memory() {
               filters={filters}
               onClear={clearFilters}
               clearLabel={t('清除筛选', 'Clear filters')}
+              className="w-full"
             />
-          }
-        >
+          </div>
           {error && items.length > 0 ? (
             <div className="px-4 py-2">
               <ErrorState
@@ -488,29 +490,9 @@ export default function Memory() {
               }
             />
           ) : (
-            <table className="w-full border-collapse text-sm">
-              <thead className="sticky top-0 z-10 bg-surface">
-                <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wide text-ink-3">
-                  <th className="px-4 py-2.5 font-medium">
-                    <button type="button" onClick={() => toggleSort('id')} className="inline-flex items-center gap-1 hover:text-ink">
-                      {copy.id} {sortIndicator('id')}
-                    </button>
-                  </th>
-                  <th className="px-4 py-2.5 font-medium">
-                    <button type="button" onClick={() => toggleSort('kind')} className="inline-flex items-center gap-1 hover:text-ink">
-                      {copy.kind} {sortIndicator('kind')}
-                    </button>
-                  </th>
-                  <th className="px-4 py-2.5 font-medium">{t('命名空间', 'Namespace')}</th>
-                  <th className="px-4 py-2.5 font-medium">{copy.status}</th>
-                  <th className="px-4 py-2.5 font-medium">
-                    <button type="button" onClick={() => toggleSort('updated')} className="inline-flex items-center gap-1 hover:text-ink">
-                      {copy.time} {sortIndicator('updated')}
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+            <>
+              {/* Mobile stacked record cards (<768px) — zero horizontal overflow */}
+              <div className="divide-y divide-line md:hidden" role="list">
                 {sorted.map(record => {
                   const id = recordId(record)
                   const kind = recordKind(record)
@@ -519,42 +501,95 @@ export default function Memory() {
                   const time = recordTime(record)
                   const variant = statusVariant(status)
                   return (
-                    <tr
+                    <button
                       key={id}
+                      type="button"
+                      role="listitem"
                       onClick={() => setSelected(record)}
-                      className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-sunk"
+                      className="block w-full px-4 py-3.5 text-left transition-colors hover:bg-surface-sunk active:bg-surface-sunk"
                     >
-                      <td className="px-4 py-2.5">
-                        <button
-                          type="button"
-                          onClick={event => {
-                            event.stopPropagation()
-                            setSelected(record)
-                          }}
-                          className="rounded-xs text-left font-mono text-xs text-accent-text hover:underline focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus)]"
-                        >
-                          {id}
-                        </button>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant="neutral">{kind}</Badge>
-                      </td>
-                      <td className="max-w-[200px] truncate px-4 py-2.5 text-ink-2">{namespace}</td>
-                      <td className="px-4 py-2.5">
-                        {status ? (
-                          <Badge variant={variant}>{status}</Badge>
-                        ) : (
-                          <span className="text-ink-3">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-xs text-ink-3">
-                        {time ? formatRelativeTime(time, locale) : '—'}
-                      </td>
-                    </tr>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate font-mono text-xs text-accent-hover">{id}</span>
+                        <Badge variant="neutral" className="shrink-0">{kind}</Badge>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="min-w-0 truncate text-ink-2">{namespace}</span>
+                          {status ? (
+                            <Badge variant={variant} className="shrink-0">{status}</Badge>
+                          ) : (
+                            <span className="shrink-0 text-ink-3">—</span>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-ink-3">
+                          {time ? formatRelativeTime(time, locale) : '—'}
+                        </span>
+                      </div>
+                    </button>
                   )
                 })}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop sortable table (>=768px) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-sm">
+                  <thead className="sticky top-0 z-10 bg-surface">
+                    <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wide text-ink-3">
+                      <th className="px-4 py-2.5 font-medium">
+                        <button type="button" onClick={() => toggleSort('id')} className="inline-flex items-center gap-1 hover:text-ink">
+                          {copy.id} {sortIndicator('id')}
+                        </button>
+                      </th>
+                      <th className="px-4 py-2.5 font-medium">
+                        <button type="button" onClick={() => toggleSort('kind')} className="inline-flex items-center gap-1 hover:text-ink">
+                          {copy.kind} {sortIndicator('kind')}
+                        </button>
+                      </th>
+                      <th className="px-4 py-2.5 font-medium">{t('命名空间', 'Namespace')}</th>
+                      <th className="px-4 py-2.5 font-medium">{copy.status}</th>
+                      <th className="px-4 py-2.5 font-medium">
+                        <button type="button" onClick={() => toggleSort('updated')} className="inline-flex items-center gap-1 hover:text-ink">
+                          {copy.time} {sortIndicator('updated')}
+                        </button>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map(record => {
+                      const id = recordId(record)
+                      const kind = recordKind(record)
+                      const namespace = recordNamespace(record)
+                      const status = recordStatus(record)
+                      const time = recordTime(record)
+                      const variant = statusVariant(status)
+                      return (
+                        <tr
+                          key={id}
+                          onClick={() => setSelected(record)}
+                          className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-sunk"
+                        >
+                          <td className="px-4 py-2.5 font-mono text-xs text-accent-hover">{id}</td>
+                          <td className="px-4 py-2.5">
+                            <Badge variant="neutral">{kind}</Badge>
+                          </td>
+                          <td className="max-w-[200px] truncate px-4 py-2.5 text-ink-2">{namespace}</td>
+                          <td className="px-4 py-2.5">
+                            {status ? (
+                              <Badge variant={variant}>{status}</Badge>
+                            ) : (
+                              <span className="text-ink-3">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-ink-3">
+                            {time ? formatRelativeTime(time, locale) : '—'}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           <div className="flex w-full items-center justify-between gap-3 border-t border-line px-4 py-2.5">
@@ -612,6 +647,6 @@ export default function Memory() {
           ) : null}
         </SheetContent>
       </Sheet>
-    </>
+    </PageShell>
   )
 }

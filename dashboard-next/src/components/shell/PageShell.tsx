@@ -71,17 +71,17 @@ const PageShell = React.forwardRef<HTMLElement, PageShellProps>(
           <header
             data-slot="page-shell-header"
             className={cn(
-              'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4',
+              'flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4',
               headerClassName
             )}
           >
             {title || description ? (
-              <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 flex-col">
                 {title ? (
-                  <h1 className="truncate text-2xl font-normal text-ink">{title}</h1>
+                  <h1 className="truncate text-[22px] font-bold leading-[1.3] tracking-[-0.01em] text-ink">{title}</h1>
                 ) : null}
                 {description ? (
-                  <p className="text-sm text-ink-3">{description}</p>
+                  <p className="mt-1 text-[13px] text-ink-3">{description}</p>
                 ) : null}
               </div>
             ) : (

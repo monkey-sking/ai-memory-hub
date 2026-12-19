@@ -32,7 +32,6 @@ import { RelatedEntities } from '../components/RelatedEntities'
 import {
   AlertBanner,
   Card,
-  PageHead,
   SectionTabs,
   SummaryStrip
 } from '@/components/ds'
@@ -418,17 +417,17 @@ export default function Projects() {
   }, [statuses, statusCounts, projects.length, copy.allOption, copy.projectStatusLabels])
 
   return (
-    <PageShell contentClassName="flex flex-col gap-6">
-      <PageHead
-        title={dashboardTitles[language]['projects']}
-        subtitle={dashboardSubtitles[language]['projects']}
-        actions={
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {copy.refresh}
-          </Button>
-        }
-      />
+    <PageShell
+      title={dashboardTitles[language]['projects']}
+      description={dashboardSubtitles[language]['projects']}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {copy.refresh}
+        </Button>
+      }
+    >
 
       {error ? (
         <ErrorState

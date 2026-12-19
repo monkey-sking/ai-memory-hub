@@ -16,12 +16,12 @@ import {
   type DonutSegment,
   type DonutTone,
   MetricCard,
-  MetricGrid,
-  PageHead
+  MetricGrid
 } from '@/components/ds'
 import {
   EmptyState,
   LoadingState,
+  PageShell,
   Sheet,
   SheetBody,
   SheetContent,
@@ -241,17 +241,17 @@ export default function Search() {
   }, [results])
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHead
-        title={title}
-        subtitle={subtitle}
-        actions={
-          <Button variant="secondary" onClick={refresh} disabled={loading}>
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            {copy.refreshing}
-          </Button>
-        }
-      />
+    <PageShell
+      title={title}
+      description={subtitle}
+      contentClassName="flex flex-col gap-6"
+      actions={
+        <Button variant="secondary" onClick={refresh} disabled={loading}>
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
+          {copy.refreshing}
+        </Button>
+      }
+    >
 
       <Card>
         <div className="flex flex-col gap-3 p-[var(--card-pad)]">
@@ -430,6 +430,6 @@ export default function Search() {
           </SheetBody>
         </SheetContent>
       </Sheet>
-    </div>
+    </PageShell>
   )
 }

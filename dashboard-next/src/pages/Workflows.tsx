@@ -24,14 +24,13 @@ import {
   DialogTitle
 } from '../components/ui/dialog'
 import { priorityBadgeVariant, statusBadgeVariant } from '../lib/statusBadge'
-import { EmptyState, ErrorState, FilterBar, LoadingState } from '../components/shell'
+import { EmptyState, ErrorState, FilterBar, LoadingState, PageShell } from '../components/shell'
 import {
   AlertBanner,
   Card,
   ChartRow,
   MetricCard,
   MetricGrid,
-  PageHead,
   SectionTabs
 } from '@/components/ds'
 import type { DonutSegment } from '@/components/ds'
@@ -473,23 +472,23 @@ export default function Workflows() {
   )
 
   return (
-    <>
-      <PageHead
-        title={title}
-        subtitle={description}
-        actions={
-          <>
-            <Button onClick={openCreate} disabled={busy}>
-              <Plus className="h-4 w-4" />
-              {copy.createWorkflow}
-            </Button>
-            <Button variant="secondary" onClick={() => void load()} disabled={busy}>
-              <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
-              {copy.refresh}
-            </Button>
-          </>
-        }
-      />
+    <PageShell
+      title={title}
+      description={description}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
+        <>
+          <Button onClick={openCreate} disabled={busy}>
+            <Plus className="h-4 w-4" />
+            {copy.createWorkflow}
+          </Button>
+          <Button variant="secondary" onClick={() => void load()} disabled={busy}>
+            <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />
+            {copy.refresh}
+          </Button>
+        </>
+      }
+    >
 
       {message ? (
         <ErrorState
@@ -775,7 +774,7 @@ export default function Workflows() {
           onClose={() => setGraphState(null)}
         />
       ) : null}
-    </>
+    </PageShell>
   )
 }
 

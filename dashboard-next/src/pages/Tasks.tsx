@@ -51,8 +51,8 @@ import {
   DialogTitle,
   DialogClose
 } from '../components/ui/dialog'
-import { EmptyState, ErrorState, FilterBar, LoadingState } from '../components/shell'
-import { AlertBanner, Card, MetricCard, MetricGrid, PageHead } from '@/components/ds'
+import { EmptyState, ErrorState, FilterBar, LoadingState, PageShell } from '../components/shell'
+import { AlertBanner, Card, MetricCard, MetricGrid } from '@/components/ds'
 
 /* Canonical status order for the status strip (mirrors TasksPanel). */
 const TASK_STATUS_ORDER = [
@@ -460,11 +460,11 @@ export default function Tasks() {
   const blockedCount = displayCounts.blocked || 0
 
   return (
-    <>
-      <PageHead
-        title={dashboardTitles[language]['tasks']}
-        subtitle={dashboardSubtitles[language]['tasks']}
-        actions={
+    <PageShell
+      title={dashboardTitles[language]['tasks']}
+      description={dashboardSubtitles[language]['tasks']}
+      contentClassName="flex flex-col gap-[var(--section-gap)]"
+      actions={
           <>
             <div className="flex items-center rounded-md border border-line bg-surface p-0.5">
               <button
@@ -492,7 +492,7 @@ export default function Tasks() {
             </Button>
           </>
         }
-      />
+    >
 
       {showFullError ? (
         <ErrorState
@@ -736,6 +736,6 @@ export default function Tasks() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </PageShell>
   )
 }

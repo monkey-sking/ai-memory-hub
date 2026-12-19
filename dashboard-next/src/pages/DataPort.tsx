@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { Download, Upload, Eye, PlayCircle, FileJson } from 'lucide-react'
 import { apiGet, apiPost, asArray, asRecord, numberOf, textOf, type AnyRecord } from '../lib/api'
@@ -53,6 +53,8 @@ export default function DataPort() {
   const [result, setResult] = useState<AnyRecord | null>(null)
   const [applyError, setApplyError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const fileInputId = useId()
+  const bundleInputId = useId()
 
   const doExport = useCallback(async () => {
     setExporting(true)
@@ -187,25 +189,37 @@ export default function DataPort() {
             <span className="font-medium">{isZh ? '导入可移植包' : 'Import portable bundle'}</span>
           </div>
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-3">
-              <input
-                ref={fileRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={onFile}
-                className="text-sm"
-              />
-              <Button variant="outline" onClick={() => fileRef.current?.click()} className="hidden">
-                {isZh ? '选择文件' : 'Choose file'}
-              </Button>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={fileInputId} className="text-xs font-medium text-ink-2">
+                {isZh ? '选择 JSON 包文件' : 'Choose JSON bundle file'}
+              </label>
+              <div className="flex items-center gap-3">
+                <input
+                  id={fileInputId}
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={onFile}
+                  className="text-sm"
+                />
+                <Button variant="outline" onClick={() => fileRef.current?.click()} className="hidden">
+                  {isZh ? '选择文件' : 'Choose file'}
+                </Button>
+              </div>
             </div>
-            <textarea
-              value={bundleText}
-              onChange={(e) => setBundleText(e.target.value)}
-              placeholder={isZh ? '在此粘贴导出的 JSON 包内容…' : 'Paste the exported JSON bundle here…'}
-              rows={6}
-              className="w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
-            />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={bundleInputId} className="text-xs font-medium text-ink-2">
+                {isZh ? 'JSON 包内容' : 'JSON bundle content'}
+              </label>
+              <textarea
+                id={bundleInputId}
+                value={bundleText}
+                onChange={(e) => setBundleText(e.target.value)}
+                placeholder={isZh ? '在此粘贴导出的 JSON 包内容…' : 'Paste the exported JSON bundle here…'}
+                rows={6}
+                className="w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
+              />
+            </div>
             {parseError && <ErrorState title={isZh ? '解析失败' : 'Parse failed'} detail={parseError} />}
             <div className="flex items-center gap-3">
               <Button onClick={previewPlan} disabled={planning || !bundleText.trim()}>

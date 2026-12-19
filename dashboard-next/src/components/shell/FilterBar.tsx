@@ -277,11 +277,11 @@ function FilterDropdown({ control }: FilterDropdownProps) {
           'flex h-8 w-full items-center gap-2 rounded-md border px-3 text-sm transition-colors',
           'focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus)]',
           active
-            ? 'border-accent-base bg-accent-tint text-accent-hover'
+            ? 'border-accent-base bg-accent-tint text-accent-text'
             : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-sunk'
         )}
       >
-        <span className={cn('shrink-0 text-xs', active ? 'text-accent-hover' : 'text-ink-3')}>
+        <span className={cn('shrink-0 text-xs', active ? 'text-accent-text' : 'text-ink-3')}>
           {control.label}
         </span>
         <span className="min-w-0 flex-1 truncate text-left font-medium">{summary}</span>
@@ -334,7 +334,7 @@ function FilterDropdown({ control }: FilterDropdownProps) {
                   className={cn(
                     'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm transition-colors',
                     'focus-visible:outline-none focus-visible:bg-surface-sunk focus-visible:shadow-[var(--shadow-focus)]',
-                    !active ? 'font-medium text-accent-hover' : 'text-ink hover:bg-surface-sunk'
+                    !active ? 'font-medium text-accent-text' : 'text-ink hover:bg-surface-sunk'
                   )}
                 >
                   <Check
@@ -359,7 +359,7 @@ function FilterDropdown({ control }: FilterDropdownProps) {
                         'focus-visible:outline-none focus-visible:bg-surface-sunk focus-visible:shadow-[var(--shadow-focus)]',
                         'disabled:pointer-events-none disabled:opacity-50',
                         selected
-                          ? 'font-medium text-accent-hover'
+                          ? 'font-medium text-accent-text'
                           : 'text-ink hover:bg-surface-sunk'
                       )}
                     >
@@ -410,13 +410,13 @@ function FilterOverflow({ label, controls }: { label: string; controls: FilterCo
           'flex h-8 cursor-pointer list-none items-center gap-2 rounded-md border px-3 text-sm transition-colors',
           'focus-visible:outline-none focus-visible:shadow-[var(--shadow-focus)]',
           active > 0
-            ? 'border-accent-base bg-accent-tint text-accent-hover'
+            ? 'border-accent-base bg-accent-tint text-accent-text'
             : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-sunk'
         )}
       >
         <span className="whitespace-nowrap font-medium">{label}</span>
         {active > 0 ? (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-tint-2 px-1 text-xs font-semibold tabular-nums text-accent-hover">
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-tint-2 px-1 text-xs font-semibold tabular-nums text-accent-text">
             {active}
           </span>
         ) : null}
@@ -570,7 +570,7 @@ const FilterBar = React.forwardRef<HTMLDivElement, FilterBarProps>(
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               {clearLabel}
               {active > 0 ? (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-tint-2 px-1 text-xs font-semibold tabular-nums text-accent-hover">
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-tint-2 px-1 text-xs font-semibold tabular-nums text-accent-text">
                   {active}
                 </span>
               ) : null}

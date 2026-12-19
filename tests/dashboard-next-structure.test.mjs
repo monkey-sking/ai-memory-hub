@@ -114,3 +114,13 @@ test('Dashboard shell and pages expose keyboard, ARIA, label, title, and live re
   assert.match(dataPort, /htmlFor=\{fileInputId\}/);
   assert.match(dataPort, /htmlFor=\{bundleInputId\}/);
 });
+
+test('TasksCenter splits mount fetch from conditional active-task polling', async () => {
+  const tasksCenter = await readSource('pages/TasksCenter.tsx');
+  assert.match(tasksCenter, /useEffect\(\(\) => \{\s*void load\(\)\s*\}, \[load\]\)/);
+  assert.match(
+    tasksCenter,
+    /useEffect\(\(\) => \{\s*if \(!hasActive\) return\s*const timer = window\.setInterval\(load, 1500\)\s*return \(\) => window\.clearInterval\(timer\)\s*\}, \[hasActive, load\]\)/
+  );
+  assert.doesNotMatch(tasksCenter, /useEffect\([\s\S]*?,\s*\[[^\]]*\btasks\b[^\]]*\]\)/);
+});
